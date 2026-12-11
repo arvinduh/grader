@@ -167,6 +167,11 @@ dependencies = [
 [[package]]
 name = "bsg-notebook"
 version = "0.2.0"
+dependencies = [
+ "regex-lite",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "bumpalo"
