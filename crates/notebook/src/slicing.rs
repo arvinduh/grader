@@ -6,8 +6,6 @@
 
 use std::ops;
 
-use crate::{Cell, Kind};
-
 /// The cells that belong to one anchor.
 #[derive(Debug)]
 pub struct Slice {
@@ -32,7 +30,7 @@ pub struct Slice {
 /// that range is empty. When no anchor is located, every slice is the whole
 /// notebook. Cells before the first located anchor belong to no located slice.
 #[must_use]
-pub fn slice(cells: &[Cell], anchors: &[&str]) -> Vec<Slice> {
+pub fn slice(cells: &[crate::Cell], anchors: &[&str]) -> Vec<Slice> {
   let starts = locate(cells, anchors);
   let whole = 0..cells.len();
   let mut positions: Vec<usize> = starts.iter().flatten().copied().collect();
@@ -80,11 +78,11 @@ pub fn slice(cells: &[Cell], anchors: &[&str]) -> Vec<Slice> {
 /// Returns the cell index each anchor starts at, or `None` when not found.
 ///
 /// No two anchors share a cell. An empty anchor is never located.
-fn locate(cells: &[Cell], anchors: &[&str]) -> Vec<Option<usize>> {
+fn locate(cells: &[crate::Cell], anchors: &[&str]) -> Vec<Option<usize>> {
   let prose: Vec<Option<String>> = cells
     .iter()
     .map(|cell| {
-      matches!(cell.kind, Kind::Markdown).then(|| {
+      matches!(cell.kind, crate::Kind::Markdown).then(|| {
         let heading = cell.source.lines().find(|l| !l.trim().is_empty());
         crate::normalize(heading.unwrap_or_default()).to_lowercase()
       })

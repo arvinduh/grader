@@ -7,8 +7,6 @@
 
 use std::collections;
 
-use crate::{Cell, Kind, Notebook};
-
 /// Cells that are part of the assignment, not the student's work.
 #[derive(Debug)]
 pub struct Boilerplate {
@@ -24,14 +22,14 @@ impl Boilerplate {
   /// work.
   #[must_use]
   pub fn new(
-    starter: Option<&Notebook>,
-    solution: Option<&Notebook>,
+    starter: Option<&crate::Notebook>,
+    solution: Option<&crate::Notebook>,
   ) -> Boilerplate {
-    let starter_cells = starter.map_or(&[][..], Notebook::cells);
+    let starter_cells = starter.map_or(&[][..], crate::Notebook::cells);
     let solution_prose = solution
-      .map_or(&[][..], Notebook::cells)
+      .map_or(&[][..], crate::Notebook::cells)
       .iter()
-      .filter(|cell| matches!(cell.kind, Kind::Markdown));
+      .filter(|cell| matches!(cell.kind, crate::Kind::Markdown));
     let sources = starter_cells
       .iter()
       .chain(solution_prose)
@@ -44,7 +42,7 @@ impl Boilerplate {
   /// Reports whether `cell` matches an assignment cell after whitespace is
   /// collapsed; empty cells always count.
   #[must_use]
-  pub fn contains(&self, cell: &Cell) -> bool {
+  pub fn contains(&self, cell: &crate::Cell) -> bool {
     let source = crate::normalize(&cell.source);
     source.is_empty() || self.sources.contains(&source)
   }
@@ -55,8 +53,8 @@ mod tests {
   use super::*;
 
   /// The cells of a synthetic notebook, failing the test on bad JSON.
-  fn notebook(json: &str) -> Notebook {
-    Notebook::parse(json.as_bytes()).expect("test notebook is valid")
+  fn notebook(json: &str) -> crate::Notebook {
+    crate::Notebook::parse(json.as_bytes()).expect("test notebook is valid")
   }
 
   #[test]
@@ -100,7 +98,7 @@ mod tests {
   #[test]
   fn nothing_is_boilerplate_without_an_assignment() {
     let boilerplate = Boilerplate::new(None, None);
-    let notebook = Notebook::from_markdown("# Part 1");
+    let notebook = crate::Notebook::from_markdown("# Part 1");
     assert!(
       !boilerplate.contains(&notebook.cells()[0]),
       "with no starter or solution only empty cells count"

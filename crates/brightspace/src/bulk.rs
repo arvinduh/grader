@@ -17,14 +17,14 @@ mod time;
 
 use std::{ffi, path};
 
-use crate::{Bulk, Error};
-
 /// Reads `path` as a bulk folder; `None` when it is not one.
 ///
 /// # Errors
 ///
 /// Fails when a file cannot be read or a folder is not an attempt.
-pub fn from_folder(path: &path::Path) -> Result<Option<Bulk>, Error> {
+pub fn from_folder(
+  path: &path::Path,
+) -> Result<Option<crate::Bulk>, crate::Error> {
   let Some(assignment) = path.file_name().and_then(assignment) else {
     return Ok(None);
   };
@@ -36,7 +36,9 @@ pub fn from_folder(path: &path::Path) -> Result<Option<Bulk>, Error> {
 /// # Errors
 ///
 /// Fails when the zip is corrupt or an entry cannot be read.
-pub fn from_zip(path: &path::Path) -> Result<Option<Bulk>, Error> {
+pub fn from_zip(
+  path: &path::Path,
+) -> Result<Option<crate::Bulk>, crate::Error> {
   if !entry::is_zip(path) {
     return Ok(None);
   }
@@ -55,8 +57,8 @@ fn assignment(name: &ffi::OsStr) -> Option<String> {
 }
 
 /// Builds the bulk download of `assignment` from its listing.
-fn bulk(assignment: String, listing: attempt::Listing) -> Bulk {
-  Bulk {
+fn bulk(assignment: String, listing: attempt::Listing) -> crate::Bulk {
+  crate::Bulk {
     assignment,
     students: student::collect(listing),
   }
