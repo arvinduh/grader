@@ -1,18 +1,36 @@
 [workspace]
-resolver = "2"
-members = [
-  "crates/bsg",
-  "crates/ingest",
-  "crates/ledger",
-  "crates/notebook",
-  "crates/runner",
-  "crates/workspace",
-]
+members = ["crates/*"]
+resolver = "3"
 
 [workspace.package]
-version = "0.1.3"
+version = "0.2.0"
 edition = "2024"
 repository = "https://github.com/arvinduh/grader"
+
+[workspace.dependencies]
+brightspace = { package = "bsg-brightspace", path = "crates/brightspace" }
+notebook = { package = "bsg-notebook", path = "crates/notebook" }
+base64 = "0.22"
+chrono = { version = "0.4.45", features = ["serde"] }
+clap = { version = "4.6.7", features = ["derive"] }
+plist = "1"
+regex-lite = "0.1.9"
+schemars = { version = "1.2.3", features = ["chrono04"] }
+scraper = "0.27.0"
+self_update = { version = "1.3.4", default-features = false, features = [
+  "reqwest",
+  "rustls",
+  "github",
+  "compression-tar-gz",
+  "checksums",
+] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+tempfile = "3"
+thiserror = "2.0.21"
+toml = "1.2.3"
+xattr = "1"
+zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 missing_docs = "warn"
@@ -26,66 +44,62 @@ single_component_path_imports = "allow"
 dbg_macro = "deny"
 todo = "warn"
 undocumented_unsafe_blocks = "deny"
+missing_docs_in_private_items = "warn"
+unwrap_used = "warn"
+missing_assert_message = "warn"
+exit = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 redundant_clone = "warn"
-len_without_is_empty = "warn"
-new_without_default = "warn"
-should_implement_trait = "warn"
-wrong_self_convention = "warn"
-exhaustive_enums = "warn"
-exhaustive_structs = "warn"
-# Suppress noisy pedantic lints unsuited for CLI & arithmetic
-too_many_lines = "allow"
-cast_precision_loss = "allow"
-cast_possible_truncation = "allow"
-cast_sign_loss = "allow"
-missing_errors_doc = "allow"
-missing_panics_doc = "allow"
 
-[workspace.dependencies]
-axoupdater = { version = "0.10.2", default-features = false, features = [
-  "github_releases",
-] }
-bsg-ingest = { path = "crates/ingest" }
-bsg-ledger = { path = "crates/ledger" }
-bsg-notebook = { path = "crates/notebook" }
-bsg-runner = { path = "crates/runner" }
-bsg-workspace = { path = "crates/workspace" }
-chrono = { version = "0.4.45", features = ["serde"] }
-clap = { version = "4.6.7", features = ["derive"] }
-file_type_enum = "3.0.1"
-scraper = "0.27.0"
-semver = "1"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-tempfile = "3"
-thiserror = "2.0.21"
-tokio = { version = "1", features = ["rt", "net", "time"] }
-toml = "0.8"
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.19", default-features = false, features = [
-  "ansi",
-  "env-filter",
-  "fmt",
-] }
-zip = "8.6.0"
+[package]
+name = "grader"
+description = "Brightspace grading for coding agents"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
 
-# Config for 'dist' (cargo-dist): GitHub Releases are the only channel - no
-# crates.io publish.
-[workspace.metadata.dist]
-cargo-dist-version = "0.32.0"
-ci = "github"
-installers = ["shell", "powershell"]
-targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
-install-path = ["~/.local/bin", "~/.cargo/bin"]
-install-updater = false
-source-tarball = false
+[[bin]]
+name = "bsg"
+path = "src/main.rs"
+
+[dependencies]
+brightspace.workspace = true
+notebook.workspace = true
+chrono.workspace = true
+clap.workspace = true
+regex-lite.workspace = true
+schemars.workspace = true
+self_update.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
 
 [profile.release]
-opt-level = 3
-lto = "thin"
-codegen-units = 1
 panic = "abort"
 strip = true
 
+# dist builds the shipped archives with this profile; only they pay for LTO.
 [profile.dist]
 inherits = "release"
+lto = "thin"
+codegen-units = 1
+
+# dist (cargo-dist) builds GitHub Releases on `v*` tags; no crates.io publish.
+[workspace.metadata.dist]
+cargo-dist-version = "0.32.0"
+ci = "github"
+installers = ["shell"]
+targets = ["aarch64-apple-darwin"]
+install-path = "~/.local/bin"
+install-updater = false
+source-tarball = false
+# `bsg update` unpacks .tar.gz
+unix-archive = ".tar.gz"
