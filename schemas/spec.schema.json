@@ -29,10 +29,10 @@
   ],
   "$defs": {
     "Check": {
-      "description": "A regular expression that must match part of a task's slice.",
+      "description": "A regular expression that must match part of a task's slice, compiled\nonce when the spec is read.",
       "oneOf": [
         {
-          "description": "Matches the task's code.",
+          "description": "A regex over the task's code.",
           "type": "object",
           "properties": {
             "code": {
@@ -45,7 +45,7 @@
           ]
         },
         {
-          "description": "Matches the task's text outputs.",
+          "description": "A regex over the task's text outputs.",
           "type": "object",
           "properties": {
             "output": {

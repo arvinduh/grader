@@ -4,10 +4,9 @@
 //! Whatever an input leaves behind goes to the macOS Trash. Reading what a
 //! download holds belongs to `brightspace`; names to `roster`.
 
-use std::{env, fs, io, path};
+use std::{fs, io, path};
 
 use brightspace;
-use chrono;
 
 use crate::config::{course, term};
 use crate::state::{manifest, roster};
@@ -78,13 +77,15 @@ pub fn entries(
 /// # Side Effects
 ///
 /// Moves or extracts files into `submissions/`, updates the manifest and
-/// roster, and moves the emptied input to the Trash.
+/// roster, and moves the emptied input and replaced files into `bin`, the
+/// user's Trash.
 pub fn ingest(
   workspace: &workspace::Workspace,
   course: &course::Course,
   term: &term::Term,
   roster: &mut roster::Roster,
   path: &path::Path,
+  bin: &path::Path,
 ) -> io::Result<Outcome> {
   let download = brightspace::read(path).map_err(io::Error::other)?;
   match download {
@@ -92,8 +93,9 @@ pub fn ingest(
       let Some(assignment) = course.by_name(&bulk.assignment) else {
         return Ok(Outcome::Left(Reason::UnknownName(bulk.assignment)));
       };
-      let outcome = place_bulk(workspace, roster, &assignment.id, path, &bulk)?;
-      trash(path)?;
+      let outcome =
+        place_bulk(workspace, roster, &assignment.id, path, &bulk, bin)?;
+      trash(path, bin)?;
       Ok(outcome)
     }
     brightspace::Download::Single(single) => {
@@ -104,7 +106,7 @@ pub fn ingest(
         return Ok(Outcome::Left(Reason::UnknownStudent(single.user)));
       };
       let slug = person.slug.clone();
-      place_single(workspace, id, &slug, single.user, path)
+      place_single(workspace, id, &slug, single.user, path, bin)
     }
     brightspace::Download::CourseContent => {
       Ok(Outcome::Left(Reason::CourseContent))
@@ -120,6 +122,7 @@ fn place_bulk(
   assignment: &str,
   download: &path::Path,
   bulk: &brightspace::Bulk,
+  bin: &path::Path,
 ) -> io::Result<Outcome> {
   let manifest_file = workspace.manifest_file(assignment);
   let mut manifest = manifest::Manifest::read(&manifest_file)?;
@@ -134,10 +137,11 @@ fn place_bulk(
         skipped += 1;
         continue;
       }
-      for file in &old.files {
-        trash(&root.join(&file.path))?;
+      // Several files live under `<slug>/`, nested folders included.
+      for file in old.files.iter().filter(|f| !f.path.contains('/')) {
+        trash(&root.join(&file.path), bin)?;
       }
-      prune(&root.join(&slug));
+      trash(&root.join(&slug), bin)?;
       replaced.push(slug.clone());
     }
     let mut files = Vec::new();
@@ -178,6 +182,7 @@ fn place_single(
   slug: &str,
   user: u32,
   path: &path::Path,
+  bin: &path::Path,
 ) -> io::Result<Outcome> {
   let manifest_file = workspace.manifest_file(assignment);
   let mut manifest = manifest::Manifest::read(&manifest_file)?;
@@ -197,7 +202,7 @@ fn place_single(
   let bytes = fs::read(path)?;
   for file in &entry.files {
     if fs::read(root.join(&file.path)).is_ok_and(|b| b == bytes) {
-      trash(path)?;
+      trash(path, bin)?;
       return Ok(Outcome::Placed {
         assignment: assignment.to_owned(),
         placed: 0,
@@ -276,34 +281,25 @@ fn put_file(source: &path::Path, dest: &path::Path) -> io::Result<()> {
   Ok(())
 }
 
-/// Removes `dir` if it is now empty.
-fn prune(dir: &path::Path) {
-  if fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()) {
-    let _ = fs::remove_dir(dir);
-  }
-}
-
-/// Moves `path` to the user's Trash, renaming it if the name is taken.
+/// Moves `path` into `bin`, numbering it when the name is taken; nothing
+/// when `path` is gone.
 ///
 /// # Errors
 ///
-/// Fails when there is no home folder or the move fails.
-pub fn trash(path: &path::Path) -> io::Result<()> {
+/// Fails when `bin` cannot be created or the move fails.
+fn trash(path: &path::Path, bin: &path::Path) -> io::Result<()> {
   if !path.exists() {
     return Ok(());
   }
-  let home = env::var_os("HOME").ok_or_else(|| {
-    io::Error::new(io::ErrorKind::NotFound, "HOME is not set")
-  })?;
-  let bin = path::Path::new(&home).join(".Trash");
-  fs::create_dir_all(&bin)?;
+  fs::create_dir_all(bin)?;
   let name = path
     .file_name()
     .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
   let mut dest = bin.join(&name);
-  if dest.exists() {
-    let stamp = chrono::Local::now().format("%H.%M.%S");
-    dest = bin.join(format!("{name} {stamp}"));
+  let mut copy = 2;
+  while dest.exists() {
+    dest = bin.join(format!("{name} {copy}"));
+    copy += 1;
   }
   fs::rename(path, dest)
 }

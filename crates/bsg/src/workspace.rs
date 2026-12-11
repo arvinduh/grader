@@ -121,22 +121,16 @@ impl Workspace {
     }
   }
 
-  /// Creates `inbox/` and a skeleton `term.toml` when missing; `true` when
-  /// anything was created.
+  /// Creates `inbox/` and a skeleton `term.toml` when missing.
   ///
   /// # Errors
   ///
   /// Fails when a folder or file cannot be created.
-  pub fn prepare(&self) -> io::Result<bool> {
-    let mut created = false;
-    if !self.inbox().is_dir() {
-      fs::create_dir_all(self.inbox())?;
-      created = true;
-    }
+  pub fn prepare(&self) -> io::Result<()> {
+    fs::create_dir_all(self.inbox())?;
     if !self.term_file().exists() {
       fs::write(self.term_file(), term::SKELETON)?;
-      created = true;
     }
-    Ok(created)
+    Ok(())
   }
 }

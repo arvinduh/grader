@@ -76,6 +76,9 @@ pub struct Mark {
 pub struct Warning {
   /// The task it concerns.
   pub task: String,
+  /// The rubric item it concerns, such as `T2.2`; the task id when absent.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub item: Option<String>,
   /// What the student reads.
   pub text: String,
 }

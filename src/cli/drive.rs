@@ -7,7 +7,7 @@
 //! to post. Rerunning without recording reprints the same batch.
 
 use std::fmt::Write;
-use std::{collections, fs, path};
+use std::{collections, env, fs, path};
 
 use bsg::config::{rulings, spec, term};
 use bsg::state::{batch, grades, manifest, roster};
@@ -135,8 +135,8 @@ pub fn run(
   Ok(out)
 }
 
-/// Files every inbox entry, bulk downloads first so their students are known
-/// before single files arrive.
+/// Files every inbox entry; single files from students no bulk download had
+/// introduced yet are tried again once the rest are filed.
 fn file_inbox(
   course: &cli::Course,
   term: &term::Term,
@@ -145,44 +145,61 @@ fn file_inbox(
   questions: &mut Vec<String>,
 ) -> Result<(), cli::Error> {
   let workspace = &course.workspace;
-  let mut inbox = ingest::entries(workspace)?;
-  inbox.sort_by_key(|p| !(p.is_dir() || has_zip_extension(p)));
+  let mut pending = ingest::entries(workspace)?;
+  let home = env::var_os("HOME").ok_or(cli::Error::NoHome)?;
+  let bin = path::Path::new(&home).join(".Trash");
   let mut left: collections::BTreeMap<String, Vec<String>> =
     collections::BTreeMap::new();
   // Downloads, students placed and students unchanged, per assignment.
   let mut filed: collections::BTreeMap<String, (usize, usize, usize)> =
     collections::BTreeMap::new();
-  for entry in inbox {
-    let name = entry
-      .strip_prefix(workspace.root())
-      .unwrap_or(&entry)
-      .display()
-      .to_string();
-    match ingest::ingest(workspace, &course.course, term, roster, &entry)? {
-      ingest::Outcome::Placed {
-        assignment,
-        placed,
-        skipped,
-        replaced,
-      } => {
-        let tally = filed.entry(assignment.clone()).or_default();
-        tally.0 += 1;
-        tally.1 += placed;
-        tally.2 += skipped;
-        if !replaced.is_empty() {
-          forget(workspace, &assignment, &replaced)?;
-          let _ = writeln!(
-            out,
-            "Newer submissions replaced older ones for {}; their grades were \
-             cleared.",
-            replaced.join(", ")
-          );
+  for attempt in 0..2 {
+    let mut retry = Vec::new();
+    for entry in pending {
+      let name = entry
+        .strip_prefix(workspace.root())
+        .unwrap_or(&entry)
+        .display()
+        .to_string();
+      match ingest::ingest(
+        workspace,
+        &course.course,
+        term,
+        roster,
+        &entry,
+        &bin,
+      )? {
+        ingest::Outcome::Placed {
+          assignment,
+          placed,
+          skipped,
+          replaced,
+        } => {
+          let tally = filed.entry(assignment.clone()).or_default();
+          tally.0 += 1;
+          tally.1 += placed;
+          tally.2 += skipped;
+          if !replaced.is_empty() {
+            forget(workspace, &assignment, &replaced)?;
+            let _ = writeln!(
+              out,
+              "Newer submissions replaced older ones for {}; their grades \
+               were cleared.",
+              replaced.join(", ")
+            );
+          }
+        }
+        ingest::Outcome::Left(ingest::Reason::UnknownStudent(_))
+          if attempt == 0 =>
+        {
+          retry.push(entry);
+        }
+        ingest::Outcome::Left(reason) => {
+          left.entry(question(&reason)).or_default().push(name);
         }
       }
-      ingest::Outcome::Left(reason) => {
-        left.entry(question(&reason)).or_default().push(name);
-      }
     }
+    pending = retry;
   }
   for (assignment, (downloads, placed, skipped)) in filed {
     let _ = writeln!(
@@ -195,13 +212,6 @@ fn file_inbox(
     questions.push(format!("{}: {question}", entries(&names)));
   }
   Ok(())
-}
-
-/// Whether a path ends in `.zip`.
-fn has_zip_extension(path: &path::Path) -> bool {
-  path
-    .extension()
-    .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
 }
 
 /// Drops the decisions of students whose submission was replaced.

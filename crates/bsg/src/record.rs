@@ -100,9 +100,17 @@ pub enum Problem {
   /// The assignment id is not in `course.toml`.
   #[error("no assignment `{0}` in course.toml")]
   UnknownAssignment(String),
-  /// The assignment has no readable spec.
-  #[error("assignment `{0}` has no readable spec.toml")]
+  /// The assignment has no submissions to grade.
+  #[error("assignment `{0}` has no submissions")]
+  NoSubmissions(String),
+  /// The assignment has no spec.
+  #[error("assignment `{0}` has no spec.toml")]
   MissingSpec(String),
+  /// The assignment's spec does not parse.
+  #[error(
+    "assignment `{0}` has an invalid spec.toml; run `bsg spec {0} --check`"
+  )]
+  InvalidSpec(String),
   /// No open batch or question holds this student and task.
   #[error(
     "no open batch or question holds this student and task; add \"assignment\""
@@ -189,8 +197,7 @@ pub fn record(
   input: &str,
 ) -> Result<Outcome, Error> {
   let roster = roster::Roster::read(&workspace.roster_file())?;
-  let mut states: collections::BTreeMap<String, State> =
-    collections::BTreeMap::new();
+  let mut states = load(workspace, course)?;
   let mut course_rulings = Vec::new();
   let mut outcome = Outcome::default();
   let mut invalid = Vec::new();
@@ -200,7 +207,6 @@ pub fn record(
       continue;
     }
     let result = apply(
-      workspace,
       course,
       &roster,
       &mut states,
@@ -219,7 +225,10 @@ pub fn record(
     return Err(Error::Invalid(invalid));
   }
 
-  for (id, state) in &states {
+  for (id, state) in states.iter().filter_map(|(id, s)| match s {
+    Slot::Ready(state) => Some((id, state)),
+    Slot::Missing | Slot::Invalid => None,
+  }) {
     state.grades.write(&workspace.grades_file(id))?;
     state.batches.write(&workspace.batches_file(id))?;
     keep(&workspace.rulings_file(Some(id)), &state.rulings)?;
@@ -244,10 +253,9 @@ fn keep(path: &std::path::Path, new: &[rulings::Ruling]) -> io::Result<()> {
 
 /// Validates one line and applies it to the in-memory state.
 fn apply(
-  workspace: &workspace::Workspace,
   course: &course::Course,
   roster: &roster::Roster,
-  states: &mut collections::BTreeMap<String, State>,
+  states: &mut collections::BTreeMap<String, Slot>,
   course_rulings: &mut Vec<rulings::Ruling>,
   outcome: &mut Outcome,
   text: &str,
@@ -260,9 +268,14 @@ fn apply(
         .ok_or_else(|| Problem::UnknownAssignment(id.clone()))?;
       id.clone()
     }
-    None => find_assignment(workspace, course, states, &line)?,
+    None => find_assignment(states, &line)?,
   };
-  let state = load(workspace, states, &id)?;
+  let state = match states.get_mut(&id) {
+    Some(Slot::Ready(state)) => state,
+    Some(Slot::Missing) => return Err(Problem::MissingSpec(id)),
+    Some(Slot::Invalid) => return Err(Problem::InvalidSpec(id)),
+    None => return Err(Problem::NoSubmissions(id)),
+  };
   let task = state
     .spec
     .task(&line.task)
@@ -343,6 +356,7 @@ fn decide(
         &line.student,
         grades::Warning {
           task: line.task.clone(),
+          item: mark.item.clone(),
           text: mark.text.clone(),
         },
       );
@@ -389,54 +403,68 @@ fn validate(marks: &[grades::Mark], points: f64) -> Result<(), Problem> {
   Ok(())
 }
 
-/// Finds the one assignment whose open batch or question holds the line's
+/// Finds the assignment whose open batch or question holds the line's
 /// student and task.
 fn find_assignment(
-  workspace: &workspace::Workspace,
-  course: &course::Course,
-  states: &mut collections::BTreeMap<String, State>,
+  states: &collections::BTreeMap<String, Slot>,
   line: &Line,
 ) -> Result<String, Problem> {
-  for assignment in &course.assignments {
-    let batches_file = workspace.batches_file(&assignment.id);
-    let grades_file = workspace.grades_file(&assignment.id);
-    if !batches_file.exists() && !grades_file.exists() {
-      continue;
-    }
-    let Ok(state) = load(workspace, states, &assignment.id) else {
-      continue;
-    };
-    let asked = matches!(
-      state.grades.decision(&line.student, &line.task),
-      Some(grades::Decision::Asked { .. })
-    );
-    if asked || state.batches.holds(&line.student, &line.task) {
-      return Ok(assignment.id.clone());
-    }
-  }
-  Err(Problem::NoAssignment)
+  states
+    .iter()
+    .find(|(_, slot)| {
+      let Slot::Ready(state) = slot else {
+        return false;
+      };
+      let asked = matches!(
+        state.grades.decision(&line.student, &line.task),
+        Some(grades::Decision::Asked { .. })
+      );
+      asked || state.batches.holds(&line.student, &line.task)
+    })
+    .map(|(id, _)| id.clone())
+    .ok_or(Problem::NoAssignment)
 }
 
-/// Loads an assignment's state once per record.
-fn load<'a>(
+/// One assignment with submissions, as loaded for a record.
+enum Slot {
+  /// Ready to take decisions.
+  Ready(State),
+  /// It has no spec.
+  Missing,
+  /// Its spec does not parse.
+  Invalid,
+}
+
+/// Loads every assignment that has submissions.
+///
+/// A missing or invalid spec only rejects the lines that need it; any other
+/// unreadable file aborts the record, since it means corrupt state.
+fn load(
   workspace: &workspace::Workspace,
-  states: &'a mut collections::BTreeMap<String, State>,
-  id: &str,
-) -> Result<&'a mut State, Problem> {
-  if !states.contains_key(id) {
-    let missing = || Problem::MissingSpec(id.to_owned());
-    let state = State {
-      spec: spec::Spec::read(&workspace.spec_file(id))
-        .map_err(|_| missing())?,
-      manifest: manifest::Manifest::read(&workspace.manifest_file(id))
-        .map_err(|_| missing())?,
-      grades: grades::Grades::read(&workspace.grades_file(id))
-        .map_err(|_| missing())?,
-      batches: batch::Batches::read(&workspace.batches_file(id))
-        .map_err(|_| missing())?,
-      rulings: Vec::new(),
+  course: &course::Course,
+) -> io::Result<collections::BTreeMap<String, Slot>> {
+  let mut slots = collections::BTreeMap::new();
+  for assignment in &course.assignments {
+    let id = assignment.id.as_str();
+    let manifest_file = workspace.manifest_file(id);
+    if !manifest_file.exists() {
+      continue;
+    }
+    let spec_file = workspace.spec_file(id);
+    let slot = if !spec_file.exists() {
+      Slot::Missing
+    } else if let Ok(spec) = spec::Spec::read(&spec_file) {
+      Slot::Ready(State {
+        spec,
+        manifest: manifest::Manifest::read(&manifest_file)?,
+        grades: grades::Grades::read(&workspace.grades_file(id))?,
+        batches: batch::Batches::read(&workspace.batches_file(id))?,
+        rulings: Vec::new(),
+      })
+    } else {
+      Slot::Invalid
     };
-    states.insert(id.to_owned(), state);
+    slots.insert(id.to_owned(), slot);
   }
-  states.get_mut(id).ok_or(Problem::NoAssignment)
+  Ok(slots)
 }

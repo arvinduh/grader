@@ -6,13 +6,10 @@
 
 mod cli;
 
-use std::error::Error;
 use std::process;
 
-use clap::Parser;
-
 fn main() -> process::ExitCode {
-  match cli::Cli::parse().run() {
+  match <cli::Cli as clap::Parser>::parse().run() {
     Ok(text) => emit(&text),
     Err(err) => emit_error(&err),
   }
@@ -31,7 +28,7 @@ fn emit(text: &str) -> process::ExitCode {
 #[expect(clippy::print_stderr, reason = "single binary output boundary")]
 fn emit_error(err: &cli::Error) -> process::ExitCode {
   eprintln!("bsg: {err}");
-  let mut source = err.source();
+  let mut source = std::error::Error::source(err);
   while let Some(cause) = source {
     eprintln!("  caused by: {cause}");
     source = cause.source();

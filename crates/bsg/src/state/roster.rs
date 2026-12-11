@@ -112,7 +112,7 @@ impl Roster {
 
 /// Builds `last_first` from lowercase ASCII letters and digits.
 #[must_use]
-pub fn slug(first: &str, last: &str) -> String {
+fn slug(first: &str, last: &str) -> String {
   let mut slug = String::new();
   for c in last.chars().chain(['_']).chain(first.chars()) {
     if c.is_ascii_alphanumeric() {

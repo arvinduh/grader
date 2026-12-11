@@ -163,10 +163,14 @@ Each entry in `inbox/` is one of:
 - Each student keeps only their latest attempt; copy suffixes like ` (1)` are
   dropped; student zips are unpacked; OS junk is dropped.
 - Files are moved (`rename`) when the input is a folder or a single file, and
-  extracted when it is a zip. An emptied input goes to `~/.Trash`.
+  extracted when it is a zip. An emptied input goes to `~/.Trash`, numbered
+  (`name 2`) when the name is taken.
 - One file lands at `submissions/<id>/<slug>.<ext>`; several land under
   `submissions/<id>/<slug>/` with their relative paths. A newer download
-  replaces a student's older files (the old ones go to Trash).
+  replaces a student's older files: the old file, or the whole `<slug>/`
+  folder, goes to Trash.
+- A single file from a student no bulk download has introduced yet is tried
+  again once the rest of `inbox/` is filed, so drop order does not matter.
 - Anything bsg cannot place stays in `inbox/`; `bsg` reports why.
 - The roster (`grading/roster.json`) comes from bulk downloads: folder names
   give the user id, `index.html` gives `Last, First`. Slugs are `last_first`,
@@ -243,7 +247,8 @@ input or nothing:
 ```
 
 - `marks: []` is full credit. `points` is ≤ 0 in steps of 0.5; `0` is a warning.
-  `item` (optional) labels the note with a rubric item instead of the task.
+  `item` (optional) labels the note, warnings included, with a rubric item
+  instead of the task.
   A task's deductions never exceed its points.
 - `by` is `agent` (default) or `user`. An agent line must target a task handed
   out in an open batch; a line holding only warnings may target any task.
@@ -252,6 +257,9 @@ input or nothing:
   with `"scope":"course"`) after the roster check.
 - `assignment` may be given; otherwise the assignment of the open batch or
   escalation holding that student and task.
+- A line for an assignment with no `spec.toml`, or an invalid one, is rejected
+  with that reason. An unreadable `grading/` file is not a line problem: the
+  record aborts with the I/O error, so corrupt state is never overwritten.
 
 ### `bsg show [<id>] [<student>] [--open]`
 

@@ -24,7 +24,7 @@ use bsg::workspace;
 #[command(name = "bsg", version, styles = STYLES)]
 pub struct Cli {
   /// Only this TA group's students (a name from term.toml [groups]).
-  #[arg(short, long, global = true)]
+  #[arg(short, long)]
   group: Option<String>,
   /// What to do; the driver when omitted.
   #[command(subcommand)]
@@ -74,6 +74,12 @@ pub enum Error {
   /// A group name is not in `term.toml`.
   #[error("no group `{0}` in term.toml [groups]")]
   UnknownGroup(String),
+  /// `HOME` is unset, so there is no Trash to move emptied downloads to.
+  #[error("HOME is not set")]
+  NoHome,
+  /// macOS `open` could not open a file.
+  #[error("`open` failed on {}", .0.display())]
+  Open(std::path::PathBuf),
   /// `bsg record` rejected its input.
   #[error(transparent)]
   Record(#[from] bsg::record::Error),
@@ -100,11 +106,10 @@ impl Cli {
   ///
   /// Fails when the command fails.
   pub fn run(self) -> Result<String, Error> {
-    let group = self.group.as_deref();
     match self.command {
-      None => drive::run(&open()?, group),
+      None => drive::run(&open()?, self.group.as_deref()),
       Some(Command::Record(args)) => args.run(&open()?),
-      Some(Command::Show(args)) => args.run(&open()?, group),
+      Some(Command::Show(args)) => args.run(&open()?),
       Some(Command::Spec(args)) => args.run(&open()?),
       Some(Command::Update(args)) => args.run(),
       Some(Command::Schema(args)) => args.run(),

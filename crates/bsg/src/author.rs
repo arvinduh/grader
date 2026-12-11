@@ -49,15 +49,13 @@ pub fn verify(
   if starter.is_none() && solution.is_none() {
     return Ok(findings);
   }
-  let starter_slices = starter
-    .as_ref()
-    .map(|n| notebook::slice(n.cells(), &anchors));
-  let solution_slices = solution
-    .as_ref()
-    .map(|n| notebook::slice(n.cells(), &anchors));
+  let slices = |nb: &Option<notebook::Notebook>| {
+    nb.as_ref().map(|n| notebook::slice(n.cells(), &anchors))
+  };
+  let (starter_slices, solution_slices) = (slices(&starter), slices(&solution));
   for (index, task) in spec.tasks.iter().enumerate() {
-    let located = |slices: &Option<Vec<notebook::Slice>>| {
-      slices.as_ref().is_some_and(|s| s[index].located)
+    let located = |s: &Option<Vec<notebook::Slice>>| {
+      s.as_ref().is_some_and(|s| s[index].located)
     };
     if !located(&starter_slices) && !located(&solution_slices) {
       findings.push(Finding::Unlocated {
@@ -67,9 +65,9 @@ pub fn verify(
     if let (Some(nb), Some(slices)) = (&solution, &solution_slices)
       && !task.checks.is_empty()
     {
-      let cells = &nb.cells()[slices[index].cells.clone()];
-      let (code, output) = code_and_output(cells);
-      if !task.passes(&code, &output) {
+      let cells = nb.cells()[slices[index].cells.clone()].iter();
+      let part = evidence::Part::of(true, cells);
+      if !task.passes(&part.code(), &part.output()) {
         findings.push(Finding::SolutionFails {
           task: task.id.clone(),
         });
@@ -79,97 +77,98 @@ pub fn verify(
   Ok(findings)
 }
 
-/// Joins the code and the outputs of a slice's code cells.
-fn code_and_output(cells: &[notebook::Cell]) -> (String, String) {
-  let code: Vec<&str> = cells
-    .iter()
-    .filter(|c| matches!(c.kind, notebook::Kind::Code))
-    .map(|c| c.source.as_str())
-    .collect();
-  let output: Vec<&str> = cells
-    .iter()
-    .filter(|c| matches!(c.kind, notebook::Kind::Code))
-    .map(|c| c.output.as_str())
-    .collect();
-  (code.join("\n\n"), output.join("\n\n"))
-}
-
-/// One file of `source/`, reduced like evidence when bsg can read it.
+/// What an agent reads to write a spec: the assignment's own files.
 #[derive(Debug)]
-pub struct Source {
-  /// The file name.
-  pub name: String,
-  /// Its cells rendered as `[md]`/`[code]`/`[out]`; `None` for PDFs, data
-  /// and other files bsg cannot read.
-  pub text: Option<String>,
+pub struct Guide {
+  /// Every file in `source/`, by name.
+  pub files: Vec<String>,
+  /// The first line of each markdown cell of `starter.ipynb`.
+  pub headings: Vec<String>,
+  /// `solution.ipynb`, reduced the way batches show submissions.
+  pub solution: Option<String>,
 }
 
-/// Lists `source/` with each readable file reduced.
+/// Reads `source/` into a [`Guide`]; empty when there is no `source/`.
 ///
 /// # Errors
 ///
-/// Fails when the folder or a file cannot be read.
-pub fn sources(source: &path::Path) -> io::Result<Vec<Source>> {
+/// Fails when the folder or a reference notebook cannot be read.
+pub fn guide(source: &path::Path) -> io::Result<Guide> {
   let mut files = Vec::new();
-  if !source.is_dir() {
-    return Ok(files);
-  }
-  for entry in fs::read_dir(source)? {
-    let path = entry?.path();
-    if !path.is_file() {
-      continue;
+  if source.is_dir() {
+    for entry in fs::read_dir(source)? {
+      let path = entry?.path();
+      if path.is_file()
+        && let Some(name) = path.file_name()
+      {
+        files.push(name.to_string_lossy().into_owned());
+      }
     }
-    files.push(Source {
-      name: path
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-      text: evidence::render_file(&path)?,
-    });
   }
-  files.sort_by(|a, b| a.name.cmp(&b.name));
-  Ok(files)
+  files.sort();
+  let headings = evidence::notebook_at(&source.join("starter.ipynb"))?
+    .map_or_else(Vec::new, |nb| {
+      nb.cells()
+        .iter()
+        .filter(|c| matches!(c.kind, notebook::Kind::Markdown))
+        .filter_map(|c| c.source.lines().find(|l| !l.trim().is_empty()))
+        .map(|l| l.trim().to_owned())
+        .collect()
+    });
+  let solution =
+    evidence::notebook_at(&source.join("solution.ipynb"))?.map(|nb| {
+      evidence::Common::default()
+        .render(&evidence::Part::of(true, nb.cells().iter()))
+    });
+  Ok(Guide {
+    files,
+    headings,
+    solution,
+  })
 }
 
 /// Returns the markdown cells most submissions share, in the order the first
 /// submission holding each shows them: the assignment's prompts, recovered
-/// when there is no `source/`.
+/// when there is no `source/`. Files that are not notebooks are skipped.
 ///
 /// # Errors
 ///
-/// Fails when a submitted notebook cannot be read.
+/// Fails when a submitted file cannot be read.
 pub fn shared_prose(
   submissions: &[Vec<path::PathBuf>],
 ) -> io::Result<Vec<String>> {
-  let mut counts: collections::HashMap<String, usize> =
-    collections::HashMap::new();
   let mut order: Vec<(String, String)> = Vec::new();
+  let mut ordered = collections::HashSet::new();
+  let mut groups = Vec::new();
   for files in submissions {
-    let mut seen = collections::HashSet::new();
+    let mut keys = collections::HashSet::new();
     for file in files {
-      let Some(nb) = evidence::notebook_at(file).ok().flatten() else {
-        continue;
+      let nb = match evidence::notebook_at(file) {
+        Ok(Some(nb)) => nb,
+        Ok(None) => continue,
+        Err(err) if err.kind() == io::ErrorKind::InvalidData => continue,
+        Err(err) => return Err(err),
       };
       for cell in nb.cells() {
         if !matches!(cell.kind, notebook::Kind::Markdown) {
           continue;
         }
         let key = notebook::normalize(&cell.source);
-        if key.is_empty() || !seen.insert(key.clone()) {
-          continue;
-        }
-        let count = counts.entry(key.clone()).or_default();
-        if *count == 0 {
+        if !key.is_empty()
+          && keys.insert(key.clone())
+          && ordered.insert(key.clone())
+        {
           order.push((key, cell.source.trim().to_owned()));
         }
-        *count += 1;
       }
     }
+    groups.push(keys);
   }
-  let least = submissions.len().div_ceil(2).max(2);
+  let common = evidence::shared(groups, submissions.len().div_ceil(2).max(2));
   Ok(
     order
       .into_iter()
-      .filter(|(key, _)| counts[key] >= least)
+      .filter(|(key, _)| common.contains(key))
       .map(|(_, text)| text)
       .collect(),
   )

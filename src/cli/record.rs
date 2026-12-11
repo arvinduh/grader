@@ -4,7 +4,6 @@
 //! reports the outcome.
 
 use std::io;
-use std::io::Read;
 
 use crate::cli;
 
@@ -24,7 +23,7 @@ impl Args {
   )]
   pub fn run(self, course: &cli::Course) -> Result<String, cli::Error> {
     let mut input = String::new();
-    io::stdin().read_to_string(&mut input)?;
+    io::Read::read_to_string(&mut io::stdin(), &mut input)?;
     let outcome =
       bsg::record::record(&course.workspace, &course.course, &input)?;
     Ok(format!(

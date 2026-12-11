@@ -92,8 +92,8 @@ fn guide(course: &cli::Course, id: &str) -> Result<String, cli::Error> {
     "# Write assignments/{id}/spec.toml\nRead the materials below, then write \
      the spec. Never open .ipynb files yourself.\n\n{FORMAT}\n\n"
   );
-  let sources = author::sources(&workspace.source(id))?;
-  if sources.is_empty() {
+  let guide = author::guide(&workspace.source(id))?;
+  if guide.files.is_empty() {
     let manifest = manifest::Manifest::read(&workspace.manifest_file(id))?;
     let root = workspace.submissions(id);
     let files: Vec<Vec<path::PathBuf>> = manifest
@@ -120,21 +120,21 @@ fn guide(course: &cli::Course, id: &str) -> Result<String, cli::Error> {
     }
     return Ok(out);
   }
-  for source in sources {
-    match source.text {
-      Some(text) => {
-        let _ =
-          writeln!(out, "## source/{}\n~~~~\n{}~~~~\n", source.name, text);
-      }
-      None => {
-        let _ = writeln!(
-          out,
-          "## source/{}\nbsg cannot read this file; read it yourself if it \
-           holds the rubric (PDFs usually do).\n",
-          source.name
-        );
-      }
+  let _ = writeln!(
+    out,
+    "## source/\n{}\nRead the PDFs and other documents yourself; they usually \
+     hold the rubric. Never open the notebooks.\n",
+    guide.files.join(", ")
+  );
+  if !guide.headings.is_empty() {
+    out.push_str("## Starter headings (anchor tasks on these)\n");
+    for heading in &guide.headings {
+      let _ = writeln!(out, "- {heading}");
     }
+    out.push('\n');
+  }
+  if let Some(solution) = guide.solution {
+    let _ = writeln!(out, "## solution.ipynb\n~~~~\n{solution}~~~~");
   }
   Ok(out)
 }

@@ -23,6 +23,9 @@ pub struct Args {
   /// Open the student's files with macOS `open`.
   #[arg(long, requires = "student")]
   open: bool,
+  /// Only this TA group's students (a name from term.toml [groups]).
+  #[arg(short, long)]
+  group: Option<String>,
   /// Print the student's whole slice of this task, uncut.
   #[arg(long, requires = "student")]
   task: Option<String>,
@@ -35,15 +38,11 @@ impl Args {
   ///
   /// Fails when a file cannot be read, or an assignment, student or group is
   /// unknown.
-  pub fn run(
-    self,
-    course: &cli::Course,
-    group: Option<&str>,
-  ) -> Result<String, cli::Error> {
+  pub fn run(self, course: &cli::Course) -> Result<String, cli::Error> {
     let workspace = &course.workspace;
     let term = term::Term::read(&workspace.term_file())?;
     let roster = roster::Roster::read(&workspace.roster_file())?;
-    let members = cli::members(&term, &roster, group)?;
+    let members = cli::members(&term, &roster, self.group.as_deref())?;
     let Some(id) = self.assignment else {
       return overview(course, &members);
     };
@@ -124,18 +123,16 @@ fn table(rows: &[summary::Row<'_>], members: &impl Fn(&str) -> bool) -> String {
   for row in rows.iter().filter(|r| members(&r.person.slug)) {
     let (grade, mut notes) = match &row.grade {
       summary::Grade::Score(score) => (cli::number(*score), Vec::new()),
-      summary::Grade::Missing => ("0".to_owned(), Vec::new()),
+      summary::Grade::Missing => {
+        ("0".to_owned(), vec!["No submission".to_owned()])
+      }
       summary::Grade::Pending(tasks) => (
         "—".to_owned(),
         vec![format!("Pending: {}", tasks.join(", "))],
       ),
     };
     for note in &row.notes {
-      notes.push(if note.label.is_empty() {
-        note.text.clone()
-      } else {
-        format!("{}: ({}) {}", cli::lost(note.points), note.label, note.text)
-      });
+      notes.push(line(note.points, &note.label, &note.text));
     }
     let notes: Vec<String> = notes.iter().map(|n| cell(n)).collect();
     let _ = writeln!(
@@ -147,6 +144,11 @@ fn table(rows: &[summary::Row<'_>], members: &impl Fn(&str) -> bool) -> String {
     );
   }
   out
+}
+
+/// Formats one note: `-5: (T2.2) text`.
+fn line(points: f64, label: &str, text: &str) -> String {
+  format!("{}: ({label}) {text}", cli::lost(points))
 }
 
 /// Escapes text for one Markdown table cell.
@@ -202,12 +204,12 @@ fn student(
     let path = root.join(&file.path);
     let _ =
       writeln!(out, "File: {} (sent as {})", path.display(), file.original);
-    if open {
-      process::Command::new("open").arg(&path).status()?;
+    if open && !process::Command::new("open").arg(&path).status()?.success() {
+      return Err(cli::Error::Open(path));
     }
   }
   for task in &spec.tasks {
-    let line = match grades.decision(slug, &task.id) {
+    let decision = match grades.decision(slug, &task.id) {
       None => "undecided".to_owned(),
       Some(grades::Decision::Asked { question }) => {
         format!("asked: {question}")
@@ -218,12 +220,84 @@ fn student(
       Some(grades::Decision::Decided { by, marks }) => {
         let marks: Vec<String> = marks
           .iter()
-          .map(|m| format!("{}: {}", cli::lost(m.points), m.text))
+          .map(|m| {
+            line(m.points, m.item.as_deref().unwrap_or(&task.id), &m.text)
+          })
           .collect();
         format!("{} ({by:?})", marks.join("; "))
       }
     };
-    let _ = writeln!(out, "- {}: {line}", task.id);
+    let _ = writeln!(out, "- {}: {decision}", task.id);
+  }
+  for warning in grades.students.get(slug).map_or(&[][..], |s| &s.warnings) {
+    let label = warning.item.as_deref().unwrap_or(&warning.task);
+    let _ = writeln!(out, "- warning: {}", line(0.0, label, &warning.text));
   }
   Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Builds a person named `last, first`.
+  fn person(first: &str, last: &str) -> roster::Person {
+    roster::Person {
+      first: first.to_owned(),
+      last: last.to_owned(),
+      slug: format!("{}_{}", last.to_lowercase(), first.to_lowercase()),
+    }
+  }
+
+  #[test]
+  fn table_has_three_columns_with_notes_joined() {
+    let (jane, max, ann) = (
+      person("Jane", "Doe"),
+      person("Max", "Roe"),
+      person("Ann", "Lee"),
+    );
+    let rows = [
+      summary::Row {
+        person: &jane,
+        grade: summary::Grade::Score(8.5),
+        notes: vec![
+          summary::Note {
+            points: -1.5,
+            label: "T2.2".to_owned(),
+            text: "Uses `a|b`\nwrongly".to_owned(),
+          },
+          summary::Note {
+            points: 0.0,
+            label: "T1".to_owned(),
+            text: "Please do not expose your API key".to_owned(),
+          },
+        ],
+      },
+      summary::Row {
+        person: &max,
+        grade: summary::Grade::Missing,
+        notes: Vec::new(),
+      },
+      summary::Row {
+        person: &ann,
+        grade: summary::Grade::Pending(vec!["T1".to_owned()]),
+        notes: Vec::new(),
+      },
+    ];
+    let everyone = |_: &str| true;
+    assert_eq!(
+      table(&rows, &everyone),
+      "| Student (Last, First) | Grade | Notes |\n| --- | ---: | --- |\n| \
+       Doe, Jane | 8.5 | -1.5: (T2.2) Uses `a\\|b` wrongly<br>-0: (T1) Please \
+       do not expose your API key |\n| Roe, Max | 0 | No submission |\n| Lee, \
+       Ann | — | Pending: T1 |\n",
+      "one row per student, notes in column 3"
+    );
+    let only_max = |slug: &str| slug == "roe_max";
+    assert_eq!(
+      table(&rows, &only_max).lines().count(),
+      3,
+      "a group filters rows"
+    );
+  }
 }

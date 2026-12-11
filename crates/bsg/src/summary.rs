@@ -39,7 +39,7 @@ pub struct Row<'a> {
 pub struct Note {
   /// Points lost; zero for a warning.
   pub points: f64,
-  /// A task id, or `Late`.
+  /// A rubric item or task id, such as `T2.2`, or `Late`.
   pub label: String,
   /// What the student reads.
   pub text: String,
@@ -63,11 +63,7 @@ pub fn rows<'a>(
         return Row {
           person,
           grade: Grade::Missing,
-          notes: vec![Note {
-            points: -spec.total,
-            label: String::new(),
-            text: "No submission".to_owned(),
-          }],
+          notes: Vec::new(),
         };
       }
       row(person, spec, grades.students.get(slug), charges.get(slug))
@@ -112,7 +108,7 @@ fn row<'a>(
     extra.sort_by_key(|w| spec.position(&w.task));
     warnings.extend(extra.into_iter().map(|w| Note {
       points: 0.0,
-      label: w.task.clone(),
+      label: w.item.clone().unwrap_or_else(|| w.task.clone()),
       text: w.text.clone(),
     }));
   }

@@ -6,7 +6,6 @@
 //! Evidence keeps every cell the student may have written; [`Common`] later
 //! collapses cells most of the class shares, when rendering for the agent.
 
-use std::hash::Hasher;
 use std::{collections, fs, hash, io, path};
 
 use notebook;
@@ -64,6 +63,31 @@ impl Evidence {
 }
 
 impl Part {
+  /// Builds a part from notebook cells, gathering the kinds of secrets they
+  /// masked.
+  pub(crate) fn of<'a>(
+    located: bool,
+    cells: impl Iterator<Item = &'a notebook::Cell>,
+  ) -> Self {
+    let mut part = Self {
+      located,
+      ..Self::default()
+    };
+    for cell in cells {
+      for kind in &cell.secrets {
+        if !part.secrets.iter().any(|k| k == kind) {
+          part.secrets.push((*kind).to_owned());
+        }
+      }
+      part.cells.push(Cell {
+        code: matches!(cell.kind, notebook::Kind::Code),
+        source: cell.source.clone(),
+        output: cell.output.clone(),
+      });
+    }
+    part
+  }
+
   /// The slice's code, one cell per paragraph, for checks.
   #[must_use]
   pub fn code(&self) -> String {
@@ -119,8 +143,9 @@ impl Reference {
 ///
 /// # Errors
 ///
-/// Fails when the file exists but cannot be read or parsed.
-pub fn notebook_at(
+/// Fails when the file exists but cannot be read, or with
+/// [`io::ErrorKind::InvalidData`] when it is not a notebook.
+pub(crate) fn notebook_at(
   path: &path::Path,
 ) -> io::Result<Option<notebook::Notebook>> {
   match fs::read(path) {
@@ -151,49 +176,23 @@ fn cells_of(path: &path::Path) -> io::Result<Option<notebook::Notebook>> {
   })
 }
 
-/// Renders a whole file the way evidence shows it, for writing specs; `None`
-/// when bsg cannot read the file.
-///
-/// # Errors
-///
-/// Fails when the file cannot be read.
-pub fn render_file(path: &path::Path) -> io::Result<Option<String>> {
-  let Some(nb) = cells_of(path)? else {
-    return Ok(None);
-  };
-  let part = Part {
-    located: true,
-    cells: nb
-      .into_cells()
-      .into_iter()
-      .map(|cell| Cell {
-        code: matches!(cell.kind, notebook::Kind::Code),
-        source: cell.source,
-        output: cell.output,
-      })
-      .collect(),
-    secrets: Vec::new(),
-  };
-  Ok(Some(Common::default().render(&part)))
-}
-
 /// Identifies bsg's version, a spec and a set of files by size and
 /// modification time, so stale evidence is rebuilt without reading file
 /// contents.
 fn fingerprint(spec_text: &str, files: &[path::PathBuf]) -> io::Result<String> {
   let mut hasher = hash::DefaultHasher::new();
   // A new bsg may slice or reduce differently.
-  hasher.write(env!("CARGO_PKG_VERSION").as_bytes());
-  hasher.write(spec_text.as_bytes());
+  hash::Hasher::write(&mut hasher, env!("CARGO_PKG_VERSION").as_bytes());
+  hash::Hasher::write(&mut hasher, spec_text.as_bytes());
   for file in files {
     let meta = fs::metadata(file)?;
-    hasher.write(file.as_os_str().as_encoded_bytes());
-    hasher.write_u64(meta.len());
+    hash::Hasher::write(&mut hasher, file.as_os_str().as_encoded_bytes());
+    hash::Hasher::write_u64(&mut hasher, meta.len());
     if let Ok(modified) = meta.modified() {
-      hasher.write(format!("{modified:?}").as_bytes());
+      hash::Hasher::write(&mut hasher, format!("{modified:?}").as_bytes());
     }
   }
-  Ok(format!("{:016x}", hasher.finish()))
+  Ok(format!("{:016x}", hash::Hasher::finish(&hasher)))
 }
 
 /// Builds evidence from a submission's files, read in the order given as one
@@ -220,26 +219,10 @@ fn build(
   let slices = notebook::slice(&cells, &anchors);
   let mut tasks = collections::BTreeMap::new();
   for (task, slice) in spec.tasks.iter().zip(slices) {
-    let mut part = Part {
-      located: slice.located,
-      ..Part::default()
-    };
-    for cell in &cells[slice.cells] {
-      if reference.boilerplate.contains(cell) {
-        continue;
-      }
-      for kind in &cell.secrets {
-        if !part.secrets.iter().any(|k| k == kind) {
-          part.secrets.push((*kind).to_owned());
-        }
-      }
-      part.cells.push(Cell {
-        code: matches!(cell.kind, notebook::Kind::Code),
-        source: cell.source.clone(),
-        output: cell.output.clone(),
-      });
-    }
-    tasks.insert(task.id.clone(), part);
+    let own = cells[slice.cells]
+      .iter()
+      .filter(|c| !reference.boilerplate.contains(c));
+    tasks.insert(task.id.clone(), Part::of(slice.located, own));
   }
   Ok(Evidence {
     fingerprint,
@@ -275,9 +258,8 @@ pub fn cached(
   Ok(evidence)
 }
 
-/// Gives full credit where every check passes and warns once per kind of
-/// exposed key, on the first task showing it; returns how many tasks it
-/// decided.
+/// Gives full credit where every check passes, and warns once per kind of
+/// exposed key, on the first task showing it.
 ///
 /// Only undecided, located tasks are judged, so a check never overrides the
 /// agent or the TA and never guesses from a slice it could not find.
@@ -286,7 +268,7 @@ pub fn judge(
   evidence: &Evidence,
   grades: &mut grades::Grades,
   student: &str,
-) -> usize {
+) {
   let mut warned: Vec<&str> = Vec::new();
   for task in &spec.tasks {
     let Some(part) = evidence.tasks.get(&task.id) else {
@@ -301,6 +283,7 @@ pub fn judge(
         student,
         grades::Warning {
           task: task.id.clone(),
+          item: None,
           text: format!(
             "Please do not expose your API key ({kind}); revoke it and load \
              keys from an environment variable"
@@ -308,12 +291,6 @@ pub fn judge(
         },
       );
     }
-  }
-  let mut decided = 0;
-  for task in &spec.tasks {
-    let Some(part) = evidence.tasks.get(&task.id) else {
-      continue;
-    };
     let undecided = grades.decision(student, &task.id).is_none();
     if undecided && part.located && task.passes(&part.code(), &part.output()) {
       grades
@@ -328,10 +305,8 @@ pub fn judge(
             marks: Vec::new(),
           },
         );
-      decided += 1;
     }
   }
-  decided
 }
 
 /// Cells that most of the class submitted unchanged for one task, such as
@@ -346,22 +321,12 @@ impl Common {
   /// Collects cells found in at least half of `parts`, and in at least three.
   #[must_use]
   pub fn of(parts: &[&Part]) -> Self {
-    let mut counts: collections::HashMap<(String, String), usize> =
-      collections::HashMap::new();
-    for part in parts {
-      let unique: collections::HashSet<(String, String)> =
-        part.cells.iter().map(key).collect();
-      for cell in unique {
-        *counts.entry(cell).or_default() += 1;
-      }
-    }
-    let least = parts.len().div_ceil(2).max(3);
+    let groups: Vec<collections::HashSet<(String, String)>> = parts
+      .iter()
+      .map(|part| part.cells.iter().map(key).collect())
+      .collect();
     Self {
-      cells: counts
-        .into_iter()
-        .filter(|(_, n)| *n >= least)
-        .map(|(cell, _)| cell)
-        .collect(),
+      cells: shared(groups, parts.len().div_ceil(2).max(3)),
     }
   }
 
@@ -394,6 +359,25 @@ impl Common {
     }
     text
   }
+}
+
+/// Returns the keys found in at least `least` of `groups`; each group counts
+/// a key once.
+pub(crate) fn shared<K: hash::Hash + Eq>(
+  groups: impl IntoIterator<Item = collections::HashSet<K>>,
+  least: usize,
+) -> collections::HashSet<K> {
+  let mut counts: collections::HashMap<K, usize> = collections::HashMap::new();
+  for group in groups {
+    for key in group {
+      *counts.entry(key).or_default() += 1;
+    }
+  }
+  counts
+    .into_iter()
+    .filter(|(_, n)| *n >= least)
+    .map(|(key, _)| key)
+    .collect()
 }
 
 /// A cell's identity for [`Common`]: whitespace-collapsed source and output.

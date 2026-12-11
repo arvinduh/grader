@@ -48,14 +48,50 @@ pub struct Task {
   pub checks: Vec<Check>,
 }
 
-/// A regular expression that must match part of a task's slice.
+/// A regular expression that must match part of a task's slice, compiled
+/// once when the spec is read.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(try_from = "Pattern")]
+#[schemars(with = "Pattern")]
+pub struct Check {
+  /// Whether it matches outputs rather than code.
+  target: Target,
+  /// The compiled expression.
+  regex: regex_lite::Regex,
+}
+
+/// What a check is matched against.
+#[derive(Debug, Clone, Copy)]
+enum Target {
+  /// The task's code.
+  Code,
+  /// The task's text outputs.
+  Output,
+}
+
+/// A check as written in `spec.toml`.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
-pub enum Check {
-  /// Matches the task's code.
+enum Pattern {
+  /// A regex over the task's code.
   Code(String),
-  /// Matches the task's text outputs.
+  /// A regex over the task's text outputs.
   Output(String),
+}
+
+impl TryFrom<Pattern> for Check {
+  type Error = regex_lite::Error;
+
+  fn try_from(pattern: Pattern) -> Result<Self, Self::Error> {
+    let (target, text) = match pattern {
+      Pattern::Code(text) => (Target::Code, text),
+      Pattern::Output(text) => (Target::Output, text),
+    };
+    Ok(Self {
+      target,
+      regex: regex_lite::Regex::new(&text)?,
+    })
+  }
 }
 
 /// Something wrong with a spec that `bsg spec --check` reports.
@@ -75,22 +111,15 @@ pub enum Problem {
     /// The repeated id.
     id: String,
   },
-  /// A check is not a valid regular expression.
-  #[error("task `{task}` has an invalid check: {source}")]
-  Regex {
-    /// The task holding the check.
-    task: String,
-    /// Why it does not compile.
-    source: regex_lite::Error,
-  },
 }
 
 impl Spec {
-  /// Reads a `spec.toml`.
+  /// Reads a `spec.toml`, compiling its checks.
   ///
   /// # Errors
   ///
-  /// Fails when the file cannot be read or parsed.
+  /// Fails when the file cannot be read or parsed, or a check is not a valid
+  /// regular expression.
   pub fn read(path: &path::Path) -> io::Result<Self> {
     store::read_toml(path)
   }
@@ -111,7 +140,7 @@ impl Spec {
       .unwrap_or(usize::MAX)
   }
 
-  /// Every structural problem: point sum, duplicate ids, bad regexes.
+  /// Every structural problem: point sum and duplicate ids.
   #[must_use]
   pub fn problems(&self) -> Vec<Problem> {
     let mut problems = Vec::new();
@@ -129,14 +158,6 @@ impl Spec {
           id: task.id.clone(),
         });
       }
-      for check in &task.checks {
-        if let Err(source) = regex_lite::Regex::new(check.pattern()) {
-          problems.push(Problem::Regex {
-            task: task.id.clone(),
-            source,
-          });
-        }
-      }
     }
     problems
   }
@@ -148,22 +169,11 @@ impl Task {
   pub fn passes(&self, code: &str, output: &str) -> bool {
     !self.checks.is_empty()
       && self.checks.iter().all(|check| {
-        let text = match check {
-          Check::Code(_) => code,
-          Check::Output(_) => output,
-        };
-        regex_lite::Regex::new(check.pattern()).is_ok_and(|r| r.is_match(text))
+        check.regex.is_match(match check.target {
+          Target::Code => code,
+          Target::Output => output,
+        })
       })
-  }
-}
-
-impl Check {
-  /// The regular expression.
-  #[must_use]
-  pub fn pattern(&self) -> &str {
-    match self {
-      Self::Code(pattern) | Self::Output(pattern) => pattern,
-    }
   }
 }
 
@@ -176,7 +186,26 @@ mod tests {
   }
 
   #[test]
-  fn reports_sum_duplicates_and_regex() {
+  fn rejects_invalid_checks_when_read() {
+    let result = toml::from_str::<Spec>(
+      r#"
+      title = "HW"
+      total = 1
+      [[task]]
+      id = "T1"
+      title = "a"
+      points = 1
+      find = "a"
+      criteria = "a"
+      [[task.check]]
+      code = "("
+      "#,
+    );
+    assert!(result.is_err(), "an invalid regex fails the read");
+  }
+
+  #[test]
+  fn reports_sum_and_duplicates() {
     let spec = spec(
       r#"
       title = "HW"
@@ -187,8 +216,6 @@ mod tests {
       points = 4
       find = "a"
       criteria = "a"
-      [[task.check]]
-      code = "("
       [[task]]
       id = "T1"
       title = "b"
@@ -203,10 +230,6 @@ mod tests {
       problems
         .iter()
         .any(|p| matches!(p, Problem::Duplicate { .. })),
-      "{problems:?}"
-    );
-    assert!(
-      problems.iter().any(|p| matches!(p, Problem::Regex { .. })),
       "{problems:?}"
     );
   }
