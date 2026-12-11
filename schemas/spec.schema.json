@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spec",
+  "description": "The parsed `spec.toml`.",
+  "type": "object",
+  "properties": {
+    "task": {
+      "description": "Tasks in the order they appear in the notebook.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Task"
+      }
+    },
+    "title": {
+      "description": "The assignment's title as students see it.",
+      "type": "string"
+    },
+    "total": {
+      "description": "Total points; must equal the sum of task points.",
+      "type": "number",
+      "format": "double"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "title",
+    "total",
+    "task"
+  ],
+  "$defs": {
+    "Check": {
+      "description": "A regular expression that must match part of a task's slice.",
+      "oneOf": [
+        {
+          "description": "Matches the task's code.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "Matches the task's text outputs.",
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "output"
+          ]
+        }
+      ]
+    },
+    "Task": {
+      "description": "One gradable task.",
+      "type": "object",
+      "properties": {
+        "check": {
+          "description": "Checks that award full credit when all of them match.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Check"
+          }
+        },
+        "criteria": {
+          "description": "What earns the points, with partial-credit guidance.",
+          "type": "string"
+        },
+        "find": {
+          "description": "Text of the markdown cell that starts the task, matched\ncase-insensitively as a substring with whitespace collapsed.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Label used in notes, in the assignment's own scheme (`T1.2`, `P1.3`).",
+          "type": "string"
+        },
+        "points": {
+          "description": "Points the task is worth.",
+          "type": "number",
+          "format": "double"
+        },
+        "solution": {
+          "description": "A short excerpt of the reference solution.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "title": {
+          "description": "Short title.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "points",
+        "find",
+        "criteria"
+      ]
+    }
+  }
+}

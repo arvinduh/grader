@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Term",
+  "description": "The parsed `term.toml`.",
+  "type": "object",
+  "properties": {
+    "activity": {
+      "description": "Brightspace activity id of assignments downloaded one file at a time.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "default": {}
+    },
+    "due": {
+      "description": "Due date of each assignment, by assignment id.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/LocalDateTime"
+      }
+    },
+    "exception": {
+      "description": "Extensions and excusals.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Exception"
+      }
+    },
+    "groups": {
+      "description": "TA groups as inclusive last-name ranges, like `Abe..Lund`.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Exception": {
+      "description": "An extension or excusal for one student on one assignment.",
+      "type": "object",
+      "properties": {
+        "assignment": {
+          "description": "The assignment id.",
+          "type": "string"
+        },
+        "due": {
+          "description": "A later due date for this student.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocalDateTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "excused": {
+          "description": "No lateness counts at all.",
+          "type": "boolean",
+          "default": false
+        },
+        "note": {
+          "description": "Why, for the record.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "student": {
+          "description": "The student's slug, like `doe_jane`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "student",
+        "assignment"
+      ]
+    },
+    "LocalDateTime": {
+      "description": "A local date-time without offset, like 2026-12-05T23:59:00.",
+      "type": "string",
+      "format": "partial-date-time"
+    }
+  }
+}

@@ -89,12 +89,16 @@ output = 'Accuracy'                      # regex over the task's outputs
 ```
 
 - `find` is matched case-insensitively against markdown cells, whitespace
-  collapsed, as a substring. Tasks are located in order; see Slicing.
+  collapsed, as a substring; `|` separates alternatives
+  (`"Named Entity Recognition | Part 1"`), since students relabel headings.
+  Tasks are located in order; see Slicing.
+- One task per heading the notebooks share. Rubric items stay in `criteria`,
+  and a mark's `item` labels its note (`-5: (T1.2) …`).
 - Checks only ever award full credit. A task with no checks always goes to the
   agent.
 - `bsg spec <id> --check` fails unless: points sum to `total`, task ids are
-  unique, every `find` is located in the starter (or the solution when there is
-  no starter), and the solution passes every check.
+  unique, every `find` is located in the starter or the solution, and the
+  solution passes every check.
 
 ### `rulings.toml` (machine-written, committed)
 
@@ -171,7 +175,8 @@ Each entry in `inbox/` is one of:
 ## Evidence
 
 For every submission bsg builds `grading/<id>/evidence/<slug>.json` once, and
-rebuilds it only when the files or the spec change.
+rebuilds it only when the files, the spec or the reference notebooks in
+`source/` change (by size and modification time).
 
 - Notebooks are parsed (nbformat 4). `.py` files become one code cell, `.md` and
   `.txt` one markdown cell. Other files are listed by name only.
@@ -181,8 +186,10 @@ rebuilds it only when the files or the spec change.
   at 200 characters, ANSI codes removed. Images become `[image]`, errors become
   `Error: <name>: <value>`, and outputs of `!pip`/`%pip` cells are dropped.
 - Secrets are masked everywhere (`sk-…`, `sk-ant-…`, `sk-proj-…`, `hf_…`,
-  `AIza…`, `ghp_…`, `AKIA…`) as `[redacted <kind> key]`, and each leak adds a
-  `-0` warning on the task that holds it.
+  `AIza…`, `ghp_…`, `AKIA…`) as `[redacted <kind> key]`, and each kind of key
+  adds one `-0` warning, on the first task that shows it.
+- Cells most of the class submitted unchanged for a task are collapsed to one
+  `[shared]` line when a batch is printed.
 
 ### Slicing
 
@@ -208,15 +215,18 @@ Run with no subcommand, bsg does everything it can by itself (create the
 workspace, ingest, build evidence, run checks) and then prints one next step for
 the agent, in this order:
 
-1. Questions for the user: unplaced inbox entries, missing due dates or activity
-   ids, missing specs.
-2. Open escalations (`ask`), each with the student's slice and the question.
-3. The next batch: one task of one assignment, its criteria, solution excerpt
-   and rulings, then up to ~40k characters of students' slices for that task,
-   with each student's submission comment.
-4. When an assignment is fully decided: "run `bsg show <id>` and post its
-   table".
-5. Otherwise: "ask the user to drop Brightspace downloads into inbox/".
+1. One line per download filed, per assignment.
+2. Questions for the user: unplaced inbox entries grouped by reason, missing
+   due dates.
+3. Open escalations (`ask`), one line each, until the user answers.
+4. One step of work, the first that applies:
+   - the open batch, or the next one: one task of one assignment, its criteria,
+     solution excerpt and rulings, then up to ~40k characters of students'
+     slices (12k at most each) with their submission comments. Rerunning
+     without recording reprints it;
+   - a spec to write, for an assignment with submissions but no valid spec;
+   - "run `bsg show <id>` and post its table" when everything is decided;
+   - "ask the user to drop Brightspace downloads into inbox/".
 
 `-g <group>` limits the driver and `show` to one TA group.
 
@@ -226,13 +236,14 @@ Reads JSON Lines on stdin, one object per student per task, and saves the whole
 input or nothing:
 
 ```json
-{"student":"park_ana","task":"T2.2","marks":[{"points":-5,"text":"…"}]}
-{"student":"roe_max","task":"T2.2","marks":[]}
-{"student":"lee_ann","task":"T2.2","ask":"Used GPT-4o-mini instead of BERT; the rubric is silent. Full credit?"}
-{"student":"lee_ann","task":"T2.2","marks":[],"by":"user","ruling":"Another transformer model in place of BERT: full credit."}
+{"student":"park_ana","task":"T2","marks":[{"points":-5,"item":"T2.2","text":"…"}]}
+{"student":"roe_max","task":"T2","marks":[]}
+{"student":"lee_ann","task":"T2","ask":"Used GPT-4o-mini instead of BERT; the rubric is silent. Full credit?"}
+{"student":"lee_ann","task":"T2","marks":[],"by":"user","ruling":"Another transformer model in place of BERT: full credit."}
 ```
 
 - `marks: []` is full credit. `points` is ≤ 0 in steps of 0.5; `0` is a warning.
+  `item` (optional) labels the note with a rubric item instead of the task.
   A task's deductions never exceed its points.
 - `by` is `agent` (default) or `user`. An agent line must target a task handed
   out in an open batch; a line holding only warnings may target any task.
@@ -283,7 +294,7 @@ cells shared by most submissions. With `--check`: the validation above.
 | Path                 | Package               | Owns                                                                            |
 | -------------------- | --------------------- | ------------------------------------------------------------------------------- |
 | `src/`               | `bsg-cli` (bin `bsg`) | Commands: arguments, the text agents and humans read, exit codes                |
-| `crates/bsg`         | `bsg`                 | Course/term/spec types, workspace, ingest moves, evidence, grading, late passes |
+| `crates/bsg`         | `bsg`                 | `config/` (TOML people edit), `state/` (JSON bsg owns), ingest, evidence, record, summary, spec authoring |
 | `crates/brightspace` | `bsg-brightspace`     | Reading downloads: zips, folders, single files, `index.html`; no writes         |
 | `crates/notebook`    | `bsg-notebook`        | Parsing notebooks, reducing outputs, slicing, masking secrets                   |
 
