@@ -135,7 +135,7 @@ hw10 = 2026-12-05T23:59:00        # local time
 exam02 = 7275930
 
 [groups]                           # optional TA split by last name, inclusive
-G1 = "Abe..Lund"
+G1 = "A..L"
 G2 = "M..Z"
 
 [[exception]]
