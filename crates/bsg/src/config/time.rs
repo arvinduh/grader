@@ -11,7 +11,7 @@ use serde;
 use toml;
 
 /// A local date-time such as `2026-12-05T23:59:00`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug)]
 pub struct Local(pub chrono::NaiveDateTime);
 
 impl<'de> serde::Deserialize<'de> for Local {

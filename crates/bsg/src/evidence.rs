@@ -12,7 +12,9 @@ use std::{collections, fs, hash, io, path};
 use notebook;
 use serde;
 
-use crate::{grades, spec, store};
+use crate::state::grades;
+use crate::config::spec;
+use crate::store;
 
 /// One submission's evidence.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -119,8 +121,7 @@ pub fn notebook_at(
 fn cells_of(path: &path::Path) -> io::Result<Option<notebook::Notebook>> {
   let ext = path
     .extension()
-    .map(|e| e.to_string_lossy().to_lowercase())
-    .unwrap_or_default();
+    .map_or_else(String::new, |e| e.to_string_lossy().to_lowercase());
   Ok(match ext.as_str() {
     "ipynb" => notebook::Notebook::parse(&fs::read(path)?).ok(),
     "py" | "r" | "sql" | "js" | "ts" | "java" | "c" | "cpp" => {
@@ -165,8 +166,7 @@ fn build(
       None => unreadable.push(
         file
           .file_name()
-          .map(|n| n.to_string_lossy().into_owned())
-          .unwrap_or_default(),
+          .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
       ),
     }
   }

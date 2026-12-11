@@ -10,9 +10,14 @@ use std::{collections, fmt, io};
 use serde;
 use serde_json;
 
-use crate::{
-  batch, course, grades, manifest, roster, rulings, spec, workspace,
-};
+use crate::state::batch;
+use crate::config::course;
+use crate::state::grades;
+use crate::state::manifest;
+use crate::state::roster;
+use crate::config::rulings;
+use crate::config::spec;
+use crate::workspace;
 
 /// One input line.
 #[derive(Debug, serde::Deserialize)]
@@ -43,7 +48,7 @@ struct Line {
 }
 
 /// Where a ruling is kept.
-#[derive(Debug, Default, Clone, Copy, serde::Deserialize)]
+#[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Scope {
   /// The assignment's `rulings.toml`.

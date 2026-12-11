@@ -6,10 +6,18 @@
 
 use std::{collections, io};
 
-use crate::{course, grades, late, manifest, roster, spec, term, workspace};
+mod late;
+
+use crate::config::course;
+use crate::state::grades;
+use crate::state::manifest;
+use crate::state::roster;
+use crate::config::spec;
+use crate::config::term;
+use crate::workspace;
 
 /// A student's grade, or why there is none yet.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum Grade {
   /// Every task is decided.
   Score(f64),
@@ -31,7 +39,7 @@ pub struct Row<'a> {
 }
 
 /// One line of notes, printed as `<points>: (<label>) <text>`.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct Note {
   /// Points lost; zero for a warning.
   pub points: f64,
@@ -186,7 +194,7 @@ pub fn charges(
       let exception = term.exception(slug, id);
       by_student.entry(slug).or_default().push(late::Submission {
         assignment: id,
-        due: exception.and_then(|e| e.due).map_or(*due, |d| d.0),
+        due: exception.and_then(|e| e.due.as_ref()).map_or(*due, |d| d.0),
         submitted,
         excused: exception.is_some_and(|e| e.excused),
       });

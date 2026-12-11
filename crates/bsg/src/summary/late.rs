@@ -7,7 +7,8 @@ use std::collections;
 
 use chrono;
 
-use crate::{course, duration};
+use crate::config::course;
+use crate::config::duration;
 
 /// One late-pass-eligible submission.
 #[derive(Debug)]
@@ -23,7 +24,7 @@ pub struct Submission<'a> {
 }
 
 /// What one submission's lateness cost.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Charge {
   /// How late it was; zero when on time.
   pub lateness: duration::Duration,

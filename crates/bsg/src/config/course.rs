@@ -8,7 +8,8 @@ use std::{io, path};
 use schemars;
 use serde;
 
-use crate::{duration, store};
+use crate::config::duration;
+use crate::store;
 
 /// The parsed `course.toml`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]

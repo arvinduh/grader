@@ -6,7 +6,7 @@
 
 use std::{fs, io, path};
 
-use crate::term;
+use crate::config::term;
 
 /// A course clone, found by its `course.toml`.
 #[derive(Debug)]

@@ -9,7 +9,11 @@ use std::{env, fs, io, path};
 use brightspace;
 use chrono;
 
-use crate::{course, manifest, roster, term, workspace};
+use crate::config::course;
+use crate::state::manifest;
+use crate::state::roster;
+use crate::config::term;
+use crate::workspace;
 
 /// What happened to one inbox entry.
 #[derive(Debug)]
@@ -57,8 +61,7 @@ pub fn entries(
     let path = entry?.path();
     let name = path
       .file_name()
-      .map(|n| n.to_string_lossy().into_owned())
-      .unwrap_or_default();
+      .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     if name.starts_with('.') || name.ends_with(".download") {
       continue;
     }
@@ -108,7 +111,7 @@ pub fn ingest(
     brightspace::Download::CourseContent => {
       Ok(Outcome::Left(Reason::CourseContent))
     }
-    _ => Ok(Outcome::Left(Reason::NotBrightspace)),
+    brightspace::Download::Unknown => Ok(Outcome::Left(Reason::NotBrightspace)),
   }
 }
 
@@ -183,8 +186,7 @@ fn place_single(
   let root = workspace.submissions(assignment);
   let name = path
     .file_name()
-    .map(|n| n.to_string_lossy().into_owned())
-    .unwrap_or_default();
+    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
   let entry = manifest.students.entry(slug.to_owned()).or_insert_with(|| {
     manifest::Entry {
       id: user,
@@ -299,8 +301,7 @@ pub fn trash(path: &path::Path) -> io::Result<()> {
   fs::create_dir_all(&bin)?;
   let name = path
     .file_name()
-    .map(|n| n.to_string_lossy().into_owned())
-    .unwrap_or_default();
+    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
   let mut dest = bin.join(&name);
   if dest.exists() {
     let stamp = chrono::Local::now().format("%H.%M.%S");
