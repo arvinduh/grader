@@ -97,3 +97,5 @@ install-updater = false
 source-tarball = false
 # `bsg update` unpacks .tar.gz
 unix-archive = ".tar.gz"
+# Release runs only on tags; CI checks pull requests.
+pr-run-mode = "skip"
