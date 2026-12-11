@@ -77,6 +77,8 @@ impl Part {
 pub struct Reference {
   /// Starter cells and solution markdown.
   boilerplate: notebook::Boilerplate,
+  /// Identifies the reference files, so evidence is rebuilt when they change.
+  print: String,
 }
 
 impl Reference {
@@ -87,13 +89,17 @@ impl Reference {
   ///
   /// Fails when a file exists but cannot be read or parsed.
   pub fn load(source: &path::Path) -> io::Result<Self> {
-    let starter = notebook_at(&source.join("starter.ipynb"))?;
-    let solution = notebook_at(&source.join("solution.ipynb"))?;
+    let paths = [source.join("starter.ipynb"), source.join("solution.ipynb")];
+    let starter = notebook_at(&paths[0])?;
+    let solution = notebook_at(&paths[1])?;
+    let present: Vec<path::PathBuf> =
+      paths.into_iter().filter(|p| p.is_file()).collect();
     Ok(Self {
       boilerplate: notebook::Boilerplate::new(
         starter.as_ref(),
         solution.as_ref(),
       ),
+      print: fingerprint("", &present)?,
     })
   }
 }
@@ -132,6 +138,32 @@ fn cells_of(path: &path::Path) -> io::Result<Option<notebook::Notebook>> {
     )),
     _ => None,
   })
+}
+
+/// Renders a whole file the way evidence shows it, for writing specs; `None`
+/// when bsg cannot read the file.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read.
+pub fn render_file(path: &path::Path) -> io::Result<Option<String>> {
+  let Some(nb) = cells_of(path)? else {
+    return Ok(None);
+  };
+  let part = Part {
+    located: true,
+    cells: nb
+      .into_cells()
+      .into_iter()
+      .map(|cell| Cell {
+        code: matches!(cell.kind, notebook::Kind::Code),
+        source: cell.source,
+        output: cell.output,
+      })
+      .collect(),
+    secrets: Vec::new(),
+  };
+  Ok(Some(Common::default().render(&part)))
 }
 
 /// Identifies a spec and a set of files by size and modification time, so
@@ -203,7 +235,7 @@ fn build(
 }
 
 /// Returns a submission's evidence from the cache at `cache`, rebuilding it
-/// when the spec or files changed.
+/// when the spec, the reference notebooks or the submitted files changed.
 ///
 /// # Errors
 ///
@@ -219,7 +251,7 @@ pub fn cached(
   reference: &Reference,
   files: &[path::PathBuf],
 ) -> io::Result<Evidence> {
-  let print = fingerprint(spec_text, files)?;
+  let print = fingerprint(&format!("{spec_text}{}", reference.print), files)?;
   let old: Evidence = store::read_json(cache).unwrap_or_default();
   if old.fingerprint == print {
     return Ok(old);
@@ -229,8 +261,9 @@ pub fn cached(
   Ok(evidence)
 }
 
-/// Gives full credit where every check passes and warns about masked keys;
-/// returns how many tasks it decided.
+/// Gives full credit where every check passes and warns once per kind of
+/// exposed key, on the first task showing it; returns how many tasks it
+/// decided.
 ///
 /// Only undecided, located tasks are judged, so a check never overrides the
 /// agent or the TA and never guesses from a slice it could not find.
@@ -240,23 +273,33 @@ pub fn judge(
   grades: &mut grades::Grades,
   student: &str,
 ) -> usize {
-  let mut decided = 0;
+  let mut warned: Vec<&str> = Vec::new();
   for task in &spec.tasks {
     let Some(part) = evidence.tasks.get(&task.id) else {
       continue;
     };
     for kind in &part.secrets {
+      if warned.contains(&kind.as_str()) {
+        continue;
+      }
+      warned.push(kind);
       grades.warn(
         student,
         grades::Warning {
           task: task.id.clone(),
           text: format!(
-            "Please do not leave API keys in your notebook (a {kind} key was \
-             visible); revoke it and load keys from an environment variable"
+            "Please do not expose your API key ({kind}); revoke it and load \
+             keys from an environment variable"
           ),
         },
       );
     }
+  }
+  let mut decided = 0;
+  for task in &spec.tasks {
+    let Some(part) = evidence.tasks.get(&task.id) else {
+      continue;
+    };
     let undecided = grades.decision(student, &task.id).is_none();
     if undecided && part.located && task.passes(&part.code(), &part.output()) {
       grades

@@ -21,7 +21,8 @@ pub struct Slice {
 /// Locates each anchor and returns one slice per anchor, in anchor order.
 ///
 /// An anchor matches a markdown cell whose whitespace-collapsed source
-/// contains it, ignoring case. Anchors are searched in order from the cell
+/// contains it, ignoring case; `|` separates alternatives, any of which
+/// matches. Anchors are searched in order from the cell
 /// after the previous located anchor, then anywhere in the notebook among
 /// cells no other anchor holds. A located anchor owns the cells from its own
 /// up to the next located anchor by position. An unlocated anchor gets the
@@ -90,14 +91,18 @@ fn locate(cells: &[Cell], anchors: &[&str]) -> Vec<Option<usize>> {
   let mut cursor = 0;
   let mut starts = Vec::with_capacity(anchors.len());
   for anchor in anchors {
-    let needle = crate::normalize(anchor).to_lowercase();
+    let needles: Vec<String> = anchor
+      .split('|')
+      .map(|alternative| crate::normalize(alternative).to_lowercase())
+      .filter(|needle| !needle.is_empty())
+      .collect();
     let matches = |index: &usize| {
       !used[*index]
-        && prose[*index]
-          .as_deref()
-          .is_some_and(|text| text.contains(&needle))
+        && prose[*index].as_deref().is_some_and(|text| {
+          needles.iter().any(|needle| text.contains(needle.as_str()))
+        })
     };
-    let found = if needle.is_empty() {
+    let found = if needles.is_empty() {
       None
     } else {
       (cursor..cells.len())
@@ -251,6 +256,22 @@ mod tests {
       ranges(&cells, &["Task 0", "Task 1"]),
       [(0..2, false), (0..2, true)],
       "no unlocated anchor gets an empty range"
+    );
+  }
+
+  #[test]
+  fn alternatives_match_either_heading() {
+    let cells = [
+      (true, "## Part 1"),
+      (false, "a"),
+      (true, "# Information Retrieval"),
+      (false, "b"),
+    ];
+    let anchors = ["Named Entity Recognition | Part 1", "Information Retrieval"];
+    assert_eq!(
+      ranges(&cells, &anchors),
+      [(0..2, true), (2..4, true)],
+      "the second alternative locates the first task"
     );
   }
 }

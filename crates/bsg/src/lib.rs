@@ -20,9 +20,13 @@
 //!    cells, and gives full credit where the spec's checks pass.
 //! 3. [`record`] validates the agent's and the TA's decisions and saves them.
 //! 4. [`summary`] turns decisions and late passes into one row per student.
+//!
+//! [`author`] helps write an assignment's spec and verifies it against the
+//! assignment's own notebooks.
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod author;
 pub mod config;
 pub mod evidence;
 pub mod ingest;

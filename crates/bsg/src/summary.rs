@@ -99,7 +99,7 @@ fn row<'a>(
         for mark in marks {
           let note = Note {
             points: mark.points,
-            label: task.id.clone(),
+            label: mark.item.clone().unwrap_or_else(|| task.id.clone()),
             text: mark.text.clone(),
           };
           if mark.points < 0.0 {

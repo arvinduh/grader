@@ -62,6 +62,9 @@ pub enum By {
 pub struct Mark {
   /// Points lost: negative, or zero for a warning.
   pub points: f64,
+  /// The rubric item it concerns, such as `T2.2`; the task id when absent.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub item: Option<String>,
   /// What the student reads.
   pub text: String,
 }
