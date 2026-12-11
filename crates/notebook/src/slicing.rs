@@ -267,7 +267,8 @@ mod tests {
       (true, "# Information Retrieval"),
       (false, "b"),
     ];
-    let anchors = ["Named Entity Recognition | Part 1", "Information Retrieval"];
+    let anchors =
+      ["Named Entity Recognition | Part 1", "Information Retrieval"];
     assert_eq!(
       ranges(&cells, &anchors),
       [(0..2, true), (2..4, true)],

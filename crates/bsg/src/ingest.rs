@@ -9,10 +9,8 @@ use std::{env, fs, io, path};
 use brightspace;
 use chrono;
 
-use crate::config::course;
-use crate::state::manifest;
-use crate::state::roster;
-use crate::config::term;
+use crate::config::{course, term};
+use crate::state::{manifest, roster};
 use crate::workspace;
 
 /// What happened to one inbox entry.

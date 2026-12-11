@@ -7,8 +7,7 @@ use std::collections;
 
 use chrono;
 
-use crate::config::course;
-use crate::config::duration;
+use crate::config::{course, duration};
 
 /// One late-pass-eligible submission.
 #[derive(Debug)]

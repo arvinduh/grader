@@ -8,9 +8,7 @@ use std::collections;
 
 use chrono;
 
-use crate::bulk::attempt;
-use crate::bulk::entry;
-use crate::bulk::index;
+use crate::bulk::{attempt, entry, index};
 
 /// Orders versions of one file: later attempts win, then higher copy numbers,
 /// then later positions in the listing.

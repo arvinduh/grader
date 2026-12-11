@@ -10,13 +10,8 @@ use std::{collections, fmt, io};
 use serde;
 use serde_json;
 
-use crate::state::batch;
-use crate::config::course;
-use crate::state::grades;
-use crate::state::manifest;
-use crate::state::roster;
-use crate::config::rulings;
-use crate::config::spec;
+use crate::config::{course, rulings, spec};
+use crate::state::{batch, grades, manifest, roster};
 use crate::workspace;
 
 /// One input line.
@@ -297,8 +292,11 @@ fn apply(
       if !held {
         return Err(Problem::NotHandedOut);
       }
-      let sheet =
-        state.grades.students.entry(line.student.clone()).or_default();
+      let sheet = state
+        .grades
+        .students
+        .entry(line.student.clone())
+        .or_default();
       sheet.tasks.insert(
         line.task.clone(),
         grades::Decision::Asked {
@@ -325,7 +323,11 @@ fn decide(
 ) -> Result<(), Problem> {
   let warnings_only = marks.iter().all(|m| m.points == 0.0);
   if line.by == grades::By::User || held {
-    let sheet = state.grades.students.entry(line.student.clone()).or_default();
+    let sheet = state
+      .grades
+      .students
+      .entry(line.student.clone())
+      .or_default();
     sheet.tasks.insert(
       line.task.clone(),
       grades::Decision::Decided {

@@ -185,8 +185,8 @@ fn file_inbox(
   for (assignment, (downloads, placed, skipped)) in filed {
     let _ = writeln!(
       out,
-      "Filed {downloads} download(s) into submissions/{assignment}/: \
-       {placed} new, {skipped} unchanged."
+      "Filed {downloads} download(s) into submissions/{assignment}/: {placed} \
+       new, {skipped} unchanged."
     );
   }
   for (question, names) in left {
@@ -226,15 +226,15 @@ fn question(reason: &ingest::Reason) -> String {
        course.toml."
     ),
     ingest::Reason::UnknownActivity(activity) => format!(
-      "from Brightspace activity {activity}. Which assignment is it? Add it to \
-       term.toml under [activity] as `<id> = {activity}`."
+      "from Brightspace activity {activity}. Which assignment is it? Add it \
+       to term.toml under [activity] as `<id> = {activity}`."
     ),
     ingest::Reason::UnknownStudent(user) => format!(
       "from user {user}, who is in no bulk download yet. Drop any bulk \
        download that includes them into inbox/ first."
     ),
-    ingest::Reason::CourseContent => "saved from the course content, not \
-                                      from a submission. May it be deleted?"
+    ingest::Reason::CourseContent => "saved from the course content, not from \
+                                      a submission. May it be deleted?"
       .to_owned(),
     ingest::Reason::NotBrightspace => {
       "not a Brightspace download. What is it?".to_owned()

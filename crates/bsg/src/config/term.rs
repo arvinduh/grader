@@ -9,8 +9,8 @@ use std::{collections, fs, io, path};
 use schemars;
 use serde;
 
-use crate::store;
 use crate::config::time;
+use crate::store;
 
 /// The skeleton written into a new clone.
 pub const SKELETON: &str = "\

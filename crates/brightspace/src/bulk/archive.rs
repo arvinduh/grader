@@ -8,9 +8,7 @@ use std::{collections, fs, io, path};
 
 use zip;
 
-use crate::bulk::attempt;
-use crate::bulk::entry;
-use crate::bulk::nested;
+use crate::bulk::{attempt, entry, nested};
 
 /// Lists the bulk zip at `path`, or returns `None` when it has no
 /// `index.html` at its root.

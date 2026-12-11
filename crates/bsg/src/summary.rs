@@ -8,12 +8,8 @@ use std::{collections, io};
 
 mod late;
 
-use crate::config::course;
-use crate::state::grades;
-use crate::state::manifest;
-use crate::state::roster;
-use crate::config::spec;
-use crate::config::term;
+use crate::config::{course, spec, term};
+use crate::state::{grades, manifest, roster};
 use crate::workspace;
 
 /// A student's grade, or why there is none yet.

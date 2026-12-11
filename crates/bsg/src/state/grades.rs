@@ -46,7 +46,9 @@ pub enum Decision {
 }
 
 /// Who decided a task.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+  Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum By {
   /// The spec's checks all matched: full credit.

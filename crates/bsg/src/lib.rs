@@ -8,8 +8,8 @@
 //! # Layout
 //!
 //! - [`workspace`] names every path in a course clone.
-//! - [`config`] reads the TOML files people edit: the course, each
-//!   assignment's spec and rulings, and the semester's `term.toml`.
+//! - [`config`] reads the TOML files people edit: the course, each assignment's
+//!   spec and rulings, and the semester's `term.toml`.
 //! - [`state`] holds the JSON files bsg owns under `grading/`: the roster,
 //!   manifests, grades and open batches.
 //!

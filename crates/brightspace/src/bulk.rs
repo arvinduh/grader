@@ -15,11 +15,9 @@ mod nested;
 mod student;
 mod time;
 
-use std::ffi;
-use std::path;
+use std::{ffi, path};
 
-use crate::Bulk;
-use crate::Error;
+use crate::{Bulk, Error};
 
 /// Reads `path` as a bulk folder; `None` when it is not one.
 ///

@@ -12,8 +12,8 @@ use std::{collections, fs, hash, io, path};
 use notebook;
 use serde;
 
-use crate::state::grades;
 use crate::config::spec;
+use crate::state::grades;
 use crate::store;
 
 /// One submission's evidence.

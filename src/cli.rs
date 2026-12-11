@@ -10,11 +10,9 @@ mod show;
 mod spec;
 mod update;
 
-use std::env;
-use std::io;
+use std::{env, io};
 
-use bsg::config::course;
-use bsg::config::term;
+use bsg::config::{course, term};
 use bsg::state::roster;
 use bsg::workspace;
 
@@ -63,7 +61,9 @@ pub enum Error {
   #[error(transparent)]
   Io(#[from] io::Error),
   /// The current folder is not inside a course clone.
-  #[error("no course.toml here or in any parent folder; run bsg in a course clone")]
+  #[error(
+    "no course.toml here or in any parent folder; run bsg in a course clone"
+  )]
   NotACourse,
   /// An assignment id is not in `course.toml`.
   #[error("no assignment `{0}` in course.toml")]
@@ -114,8 +114,8 @@ impl Cli {
 
 /// Finds the clone holding the current folder and reads its course file.
 fn open() -> Result<Course, Error> {
-  let workspace =
-    workspace::Workspace::find(&env::current_dir()?).ok_or(Error::NotACourse)?;
+  let workspace = workspace::Workspace::find(&env::current_dir()?)
+    .ok_or(Error::NotACourse)?;
   let course = course::Course::read(&workspace.course_file())?;
   Ok(Course { workspace, course })
 }
