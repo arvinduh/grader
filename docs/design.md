@@ -120,9 +120,9 @@ inbox/                    drop Brightspace downloads here; bsg empties it
 submissions/<id>/         the human view: <slug>.<ext>, or <slug>/ for several files
 grading/roster.json       user id → name, built from downloads only
 grading/<id>/manifest.json
-grading/<id>/evidence/<slug>.json
+grading/<id>/evidence/<slug>.json   cache: reduced, sliced submission
 grading/<id>/grades.json
-grading/<id>/batches.json
+review/<id>/<slug>.md     one student's open tasks: the only student data agents read
 ```
 
 ### `term.toml`
@@ -193,7 +193,7 @@ rebuilds it only when the files, the spec or the reference notebooks in
   `AIza…`, `ghp_…`, `AKIA…`) as `[redacted <kind> key]`, and each kind of key
   adds one `-0` warning, on the first task that shows it.
 - Cells most of the class submitted unchanged for a task are collapsed to one
-  `[shared]` line when a batch is printed.
+  `[shared]` line in review files.
 
 ### Slicing
 
@@ -208,7 +208,7 @@ knows to look harder. If nothing is located, every task gets the whole notebook.
 Each (student, task) is decided by exactly one source; a higher one wins:
 
 1. **user**: the TA, through the agent.
-2. **agent**: from a batch.
+2. **agent**: from a review file, through a subagent.
 3. **check**: all of a task's checks pass on a located slice. Full credit only.
 
 A student's grade is `total − deductions − late penalty`, never stored.
@@ -216,21 +216,32 @@ A student's grade is `total − deductions − late penalty`, never stored.
 ### The driver: `bsg`
 
 Run with no subcommand, bsg does everything it can by itself (create the
-workspace, ingest, build evidence, run checks) and then prints one next step for
-the agent, in this order:
+workspace, ingest, build evidence, run checks, write review files) and then
+prints, in this order:
 
 1. One line per download filed, per assignment.
 2. Questions for the user: unplaced inbox entries grouped by reason, missing
    due dates.
 3. Open escalations (`ask`), one line each, until the user answers.
-4. One step of work, the first that applies:
-   - the open batch, or the next one: one task of one assignment, its criteria,
-     solution excerpt and rulings, then up to ~40k characters of students'
-     slices (12k at most each) with their submission comments. Rerunning
-     without recording reprints it;
+4. The first that applies:
+   - the students left to grade, as groups of review files of up to ~120k
+     characters (~30k tokens) each, with the prompt for the subagent that
+     grades a group. The main agent runs 4 subagents at a time and reruns `bsg`
+     when all have finished;
    - a spec to write, for an assignment with submissions but no valid spec;
    - "run `bsg show <id>` and post its table" when everything is decided;
    - "ask the user to drop Brightspace downloads into inbox/".
+
+### Review files
+
+`review/<id>/<slug>.md` holds one student's open tasks, those no check, agent
+or user has decided: each task's criteria, solution excerpt and rulings, the
+student's reduced slice, then one prefilled record line per task. Every `bsg`
+run rewrites changed files and removes those of students with nothing open, so
+the folder is the work queue. A subagent reads its group's files once and
+records every decision in one `bsg record`, so the main agent's context grows by
+its questions only. Files are read with the agent's file tool, so no harness
+truncates command output.
 
 `-g <group>` limits the driver and `show` to one TA group.
 
@@ -240,23 +251,23 @@ Reads JSON Lines on stdin, one object per student per task, and saves the whole
 input or nothing:
 
 ```json
-{"student":"park_ana","task":"T2","marks":[{"points":-5,"item":"T2.2","text":"…"}]}
-{"student":"roe_max","task":"T2","marks":[]}
-{"student":"lee_ann","task":"T2","ask":"Used GPT-4o-mini instead of BERT; the rubric is silent. Full credit?"}
-{"student":"lee_ann","task":"T2","marks":[],"by":"user","ruling":"Another transformer model in place of BERT: full credit."}
+{"assignment":"hw10","student":"park_ana","task":"T2","marks":[{"points":-5,"item":"T2.2","text":"…"}]}
+{"assignment":"hw10","student":"roe_max","task":"T2","marks":[]}
+{"assignment":"hw10","student":"lee_ann","task":"T2","ask":"Used GPT-4o-mini instead of BERT; the rubric is silent. Full credit?"}
+{"assignment":"hw10","student":"lee_ann","task":"T2","marks":[],"by":"user","ruling":"Another transformer model in place of BERT: full credit."}
 ```
 
 - `marks: []` is full credit. `points` is ≤ 0 in steps of 0.5; `0` is a warning.
   `item` (optional) labels the note, warnings included, with a rubric item
   instead of the task.
   A task's deductions never exceed its points.
-- `by` is `agent` (default) or `user`. An agent line must target a task handed
-  out in an open batch; a line holding only warnings may target any task.
+- `by` is `agent` (default) or `user`. An agent line may decide or ask about a
+  task nobody has decided yet; on a decided or escalated task it may only add
+  warnings. A `user` line may decide anything.
 - `ask` escalates; the task stays undecided until a `user` line.
 - `ruling` appends to the assignment's `rulings.toml` (or the course-wide file
   with `"scope":"course"`) after the roster check.
-- `assignment` may be given; otherwise the assignment of the open batch or
-  escalation holding that student and task.
+- `assignment` is required; review files prefill it.
 - A line for an assignment with no `spec.toml`, or an invalid one, is rejected
   with that reason. An unreadable `grading/` file is not a line problem: the
   record aborts with the I/O error, so corrupt state is never overwritten.

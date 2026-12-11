@@ -1,8 +1,8 @@
 //! Validates and saves decisions sent to `bsg record`, all or nothing.
 //!
 //! Input is JSON Lines, one object per student per task. Agents may only
-//! decide tasks handed to them in a batch; the TA may decide anything and
-//! leave a ruling. What the agent is shown is the CLI's job; how decisions
+//! decide tasks nobody has decided yet; the TA may decide anything and leave
+//! a ruling. What the agent is shown is the CLI's job; how decisions
 //! become a grade is `summary`'s.
 
 use std::{collections, fmt, io};
@@ -11,16 +11,15 @@ use serde;
 use serde_json;
 
 use crate::config::{course, rulings, spec};
-use crate::state::{batch, grades, manifest, roster};
+use crate::state::{grades, manifest, roster};
 use crate::workspace;
 
 /// One input line.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Line {
-  /// The assignment; found from open batches and questions when omitted.
-  #[serde(default)]
-  assignment: Option<String>,
+  /// The assignment id.
+  assignment: String,
   /// The student's slug.
   student: String,
   /// The task id.
@@ -111,11 +110,6 @@ pub enum Problem {
     "assignment `{0}` has an invalid spec.toml; run `bsg spec {0} --check`"
   )]
   InvalidSpec(String),
-  /// No open batch or question holds this student and task.
-  #[error(
-    "no open batch or question holds this student and task; add \"assignment\""
-  )]
-  NoAssignment,
   /// The spec has no such task.
   #[error("no task `{0}` in the spec")]
   UnknownTask(String),
@@ -142,12 +136,12 @@ pub enum Problem {
     /// Points the task is worth.
     points: f64,
   },
-  /// An agent decided a task it was not handed.
+  /// An agent targeted a task already decided or waiting on the user.
   #[error(
-    "this task was not handed out in a batch; only warnings (0 points) or \
-     \"by\":\"user\" may target it"
+    "this task is already decided or waiting on the user; only warnings (0 \
+     points) or \"by\":\"user\" may change it"
   )]
-  NotHandedOut,
+  Settled,
   /// The TA answers rather than asks.
   #[error("\"ask\" is for the agent; record the user's answer with marks")]
   UserAsks,
@@ -179,8 +173,6 @@ struct State {
   manifest: manifest::Manifest,
   /// Decisions so far.
   grades: grades::Grades,
-  /// Open batches.
-  batches: batch::Batches,
   /// New rulings for this assignment.
   rulings: Vec<rulings::Ruling>,
 }
@@ -230,7 +222,6 @@ pub fn record(
     Slot::Missing | Slot::Invalid => None,
   }) {
     state.grades.write(&workspace.grades_file(id))?;
-    state.batches.write(&workspace.batches_file(id))?;
     keep(&workspace.rulings_file(Some(id)), &state.rulings)?;
   }
   keep(&workspace.rulings_file(None), &course_rulings)?;
@@ -261,15 +252,10 @@ fn apply(
   text: &str,
 ) -> Result<(), Problem> {
   let line: Line = serde_json::from_str(text).map_err(Problem::Json)?;
-  let id = match &line.assignment {
-    Some(id) => {
-      course
-        .get(id)
-        .ok_or_else(|| Problem::UnknownAssignment(id.clone()))?;
-      id.clone()
-    }
-    None => find_assignment(states, &line)?,
-  };
+  let id = line.assignment.clone();
+  if course.get(&id).is_none() {
+    return Err(Problem::UnknownAssignment(id));
+  }
   let state = match states.get_mut(&id) {
     Some(Slot::Ready(state)) => state,
     Some(Slot::Missing) => return Err(Problem::MissingSpec(id)),
@@ -291,19 +277,19 @@ fn apply(
   {
     return Err(Problem::RulingNames);
   }
-  let held = state.batches.holds(&line.student, &line.task);
+  let open = state.grades.decision(&line.student, &line.task).is_none();
 
   match (&line.marks, &line.ask) {
     (Some(marks), None) => {
       validate(marks, task.points)?;
-      decide(state, course_rulings, outcome, &line, marks, held)
+      decide(state, course_rulings, outcome, &line, marks, open)
     }
     (None, Some(question)) => {
       if line.by == grades::By::User {
         return Err(Problem::UserAsks);
       }
-      if !held {
-        return Err(Problem::NotHandedOut);
+      if !open {
+        return Err(Problem::Settled);
       }
       let sheet = state
         .grades
@@ -316,7 +302,6 @@ fn apply(
           question: question.clone(),
         },
       );
-      state.batches.close(&line.student, &line.task);
       outcome.asked += 1;
       Ok(())
     }
@@ -324,18 +309,18 @@ fn apply(
   }
 }
 
-/// Applies validated marks: a decision, or warnings on a task someone else
-/// decided, plus any ruling.
+/// Applies validated marks: a decision on an open task or from the user, or
+/// warnings on a settled task, plus any ruling.
 fn decide(
   state: &mut State,
   course_rulings: &mut Vec<rulings::Ruling>,
   outcome: &mut Outcome,
   line: &Line,
   marks: &[grades::Mark],
-  held: bool,
+  open: bool,
 ) -> Result<(), Problem> {
   let warnings_only = marks.iter().all(|m| m.points == 0.0);
-  if line.by == grades::By::User || held {
+  if line.by == grades::By::User || open {
     let sheet = state
       .grades
       .students
@@ -348,7 +333,6 @@ fn decide(
         marks: marks.to_vec(),
       },
     );
-    state.batches.close(&line.student, &line.task);
     outcome.decided += 1;
   } else if warnings_only && !marks.is_empty() {
     for mark in marks {
@@ -363,7 +347,7 @@ fn decide(
     }
     outcome.warned += 1;
   } else {
-    return Err(Problem::NotHandedOut);
+    return Err(Problem::Settled);
   }
   if let Some(text) = &line.ruling {
     let ruling = rulings::Ruling {
@@ -403,28 +387,6 @@ fn validate(marks: &[grades::Mark], points: f64) -> Result<(), Problem> {
   Ok(())
 }
 
-/// Finds the assignment whose open batch or question holds the line's
-/// student and task.
-fn find_assignment(
-  states: &collections::BTreeMap<String, Slot>,
-  line: &Line,
-) -> Result<String, Problem> {
-  states
-    .iter()
-    .find(|(_, slot)| {
-      let Slot::Ready(state) = slot else {
-        return false;
-      };
-      let asked = matches!(
-        state.grades.decision(&line.student, &line.task),
-        Some(grades::Decision::Asked { .. })
-      );
-      asked || state.batches.holds(&line.student, &line.task)
-    })
-    .map(|(id, _)| id.clone())
-    .ok_or(Problem::NoAssignment)
-}
-
 /// One assignment with submissions, as loaded for a record.
 enum Slot {
   /// Ready to take decisions.
@@ -458,7 +420,6 @@ fn load(
         spec,
         manifest: manifest::Manifest::read(&manifest_file)?,
         grades: grades::Grades::read(&workspace.grades_file(id))?,
-        batches: batch::Batches::read(&workspace.batches_file(id))?,
         rulings: Vec::new(),
       })
     } else {

@@ -51,17 +51,6 @@ pub struct Cell {
   pub output: String,
 }
 
-impl Evidence {
-  /// Reads cached evidence, or none when it was never built.
-  ///
-  /// # Errors
-  ///
-  /// Fails when the file exists but cannot be read or parsed.
-  pub fn read(path: &path::Path) -> io::Result<Self> {
-    store::read_json(path)
-  }
-}
-
 impl Part {
   /// Builds a part from notebook cells, gathering the kinds of secrets they
   /// masked.

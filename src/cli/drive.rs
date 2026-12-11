@@ -1,44 +1,49 @@
 //! `bsg` with no command: does every mechanical step, then prints what the
 //! agent does next.
 //!
-//! Each run files new downloads, refreshes evidence and checks, and prints, in
-//! order: questions only the user can answer, escalations waiting on the
-//! user, and one step of work: a spec to write, a batch to grade, or a table
-//! to post. Rerunning without recording reprints the same batch.
+//! Each run files new downloads, refreshes evidence, checks and review files,
+//! and prints, in order: questions only the user can answer, escalations
+//! waiting on the user, the students left to grade in groups for subagents,
+//! specs to write, or tables to post.
+
+mod review;
 
 use std::fmt::Write;
 use std::{collections, env, fs, path};
 
-use bsg::config::{rulings, spec, term};
-use bsg::state::{batch, grades, manifest, roster};
+use bsg::config::{spec, term};
+use bsg::state::{grades, manifest, roster};
 use bsg::{evidence, ingest, workspace};
 
 use crate::cli;
 
-/// Characters of student work in one batch, about 5k tokens; with the
-/// task's criteria the whole output stays under the ~30k characters agent
-/// harnesses show from one command.
-const BUDGET: usize = 20_000;
+/// Characters of review files one subagent grades, about 30k tokens: several
+/// students in one fresh context, read in one turn and recorded in one call.
+/// A student whose file is larger still gets a subagent of their own.
+const GROUP: usize = 120_000;
 
-/// Characters of one student's slice before the rest is cut.
-const SLICE: usize = 24_000;
+/// Subagents the main agent runs at once.
+const PARALLEL: usize = 4;
 
-/// How to answer a batch, printed after it.
-const RECORD: &str = r#"## Record
-Grade leniently within reason. Pipe one JSON line per student into `bsg record`:
-
-bsg record <<'EOF'
-{"student":"<slug>","task":"<task>","marks":[]}
-{"student":"<slug>","task":"<task>","marks":[{"points":-5,"item":"<rubric item, e.g. T2.2>","text":"<what the student reads>"}]}
-{"student":"<slug>","task":"<task>","marks":[{"points":0,"text":"<a warning: style, exposed secrets>"}]}
-{"student":"<slug>","task":"<task>","ask":"<question for the user, with the code that raises it>"}
-EOF
-
-- `marks: []` is full credit. Points are 0 or negative, in steps of 0.5.
-- `item` is optional; it labels the note, e.g. `-5: (T2.2) …`.
-- Ask only when the criteria and rulings do not settle it. Then tell the user
-  in chat right away, quoting the student's code, and keep grading.
-- Then run `bsg` again."#;
+/// The prompt each subagent gets, followed by its group's files.
+const SUBAGENT: &str = r#"You grade students for a TA. Grade leniently within reason.
+1. Read each review file listed below whole, in parts if your file tool asks.
+   Never open .ipynb files or anything in inbox/, submissions/ or grading/.
+2. For every line under a file's `## Record`, decide:
+   - full credit: keep `"marks":[]`;
+   - deductions: `"marks":[{"points":-5,"item":"T1.2","text":"<what the student reads>"}]`;
+   - warnings (style, exposed secrets): `"points":0` marks.
+   Points are 0 or negative in steps of 0.5, and never exceed the task's
+   points. Decide like the rulings in the file.
+3. When the criteria and rulings do not settle a case, replace `"marks":[...]`
+   with `"ask":"<question, quoting the student's code>"`.
+4. Save every line for every student in one command:
+   bsg record <<'EOF'
+   <the lines>
+   EOF
+   If it reports invalid lines, nothing was saved: fix them and rerun it all.
+5. Reply with only your questions (assignment, student, task, question, the
+   code it is about), or "done"."#;
 
 /// One assignment with submissions and a valid spec.
 struct Active {
@@ -50,7 +55,7 @@ struct Active {
   manifest: manifest::Manifest,
   /// Decisions so far.
   grades: grades::Grades,
-  /// Each submission's evidence, by slug.
+  /// Each submission's evidence, by slug, read by the review writer.
   evidence: collections::BTreeMap<String, evidence::Evidence>,
 }
 
@@ -103,14 +108,38 @@ pub fn run(
   }
   escalations(&active, &members, &mut out);
 
+  let mut groups = Vec::new();
   for a in &active {
-    if let Some(text) = batch(workspace, &roster, a, &members)? {
-      for (id, _) in &spec_steps {
-        let _ = writeln!(out, "(After this batch: {id} needs a spec.)");
+    let pending = review::refresh(course, &roster, a, &members)?;
+    let mut group: Vec<&str> = Vec::new();
+    let mut size = 0;
+    for (path, chars) in &pending {
+      if !group.is_empty() && size + chars > GROUP {
+        groups.push(format!("- {}", group.join(" ")));
+        group.clear();
+        size = 0;
       }
-      out.push_str(&text);
-      return Ok(out);
+      group.push(path);
+      size += chars;
     }
+    if !group.is_empty() {
+      groups.push(format!("- {}", group.join(" ")));
+    }
+  }
+  if !groups.is_empty() {
+    let _ = write!(
+      out,
+      "## Grade
+Start one subagent per line below, up to {PARALLEL} at a time. Give each the \
+       prompt between the ~~~~ lines, then its line's files. Relay their \
+       questions to the user as they arrive. When every subagent has \
+       finished, run `bsg` again.\n~~~~\n{SUBAGENT}\n~~~~\n{}\n",
+      groups.join("\n")
+    );
+    for (id, _) in &spec_steps {
+      let _ = writeln!(out, "(Afterwards, {id} needs a spec.)");
+    }
+    return Ok(out);
   }
   if let Some((_, step)) = spec_steps.first() {
     out.push_str(step);
@@ -347,205 +376,4 @@ fn escalations(
     out.push('\n');
   }
   out.push('\n');
-}
-
-/// Prints the open batch of an assignment, or opens the next one; `None`
-/// when every task is decided or asked.
-fn batch(
-  workspace: &workspace::Workspace,
-  roster: &roster::Roster,
-  a: &Active,
-  members: &impl Fn(&str) -> bool,
-) -> Result<Option<String>, cli::Error> {
-  let batches_file = workspace.batches_file(&a.id);
-  let mut batches = batch::Batches::read(&batches_file)?;
-  // Students decided since the batch opened, such as by a user line, leave it.
-  for open in &mut batches.open {
-    open
-      .students
-      .retain(|s| a.grades.decision(s, &open.task).is_none());
-  }
-  batches.open.retain(|b| !b.students.is_empty());
-
-  if batches.open.is_empty() {
-    let Some(next) = next_batch(roster, a, members) else {
-      batches.write(&batches_file)?;
-      return Ok(None);
-    };
-    batches.open.push(next);
-  }
-  batches.write(&batches_file)?;
-  let open = &batches.open[0];
-  let rulings = [
-    rulings::Rulings::read(&workspace.rulings_file(Some(&a.id)))?,
-    rulings::Rulings::read(&workspace.rulings_file(None))?,
-  ];
-  Ok(Some(render(a, open, &rulings, members)))
-}
-
-/// Picks the first task with undecided students and fills a batch with them,
-/// in Brightspace order, up to the budget.
-fn next_batch(
-  roster: &roster::Roster,
-  a: &Active,
-  members: &impl Fn(&str) -> bool,
-) -> Option<batch::Batch> {
-  let order: Vec<&str> = roster
-    .ordered()
-    .into_iter()
-    .map(|p| p.slug.as_str())
-    .filter(|s| a.manifest.students.contains_key(*s) && members(s))
-    .collect();
-  for task in &a.spec.tasks {
-    let mut students = Vec::new();
-    let mut size = 0;
-    for slug in &order {
-      if a.grades.decision(slug, &task.id).is_some() {
-        continue;
-      }
-      let part = a.evidence.get(*slug).and_then(|e| e.tasks.get(&task.id));
-      let chars = part.map_or(0, |p| {
-        p.cells
-          .iter()
-          .map(|c| c.source.len() + c.output.len())
-          .sum()
-      });
-      if !students.is_empty() && size + chars.min(SLICE) > BUDGET {
-        break;
-      }
-      size += chars.min(SLICE);
-      students.push((*slug).to_owned());
-    }
-    if !students.is_empty() {
-      return Some(batch::Batch {
-        task: task.id.clone(),
-        students,
-      });
-    }
-  }
-  None
-}
-
-/// Renders a batch: the task, its rulings, each student's slice, and how to
-/// record answers.
-fn render(
-  a: &Active,
-  open: &batch::Batch,
-  rulings: &[rulings::Rulings],
-  members: &impl Fn(&str) -> bool,
-) -> String {
-  let Some(task) = a.spec.task(&open.task) else {
-    return format!(
-      "## Fix the spec\nTask {} is gone from the spec.\n",
-      open.task
-    );
-  };
-  let parts: Vec<&evidence::Part> = a
-    .evidence
-    .values()
-    .filter_map(|e| e.tasks.get(&task.id))
-    .collect();
-  let common = evidence::Common::of(&parts);
-  let left = a
-    .manifest
-    .students
-    .keys()
-    .filter(|s| members(s) && a.grades.decision(s, &task.id).is_none())
-    .count();
-
-  let mut out = String::new();
-  let _ = writeln!(
-    out,
-    "# Grade {} {}: {} ({} points)\n{} students in this batch, {left} \
-     undecided for this task in all (your group only, with -g).\n",
-    a.id,
-    task.id,
-    task.title,
-    cli::number(task.points),
-    open.students.len()
-  );
-  let _ = writeln!(out, "## Criteria\n{}\n", task.criteria.trim());
-  if let Some(solution) = &task.solution {
-    let _ = writeln!(
-      out,
-      "## Solution excerpt\n~~~~\n{}\n~~~~\n",
-      solution.trim()
-    );
-  }
-  let applicable: Vec<&rulings::Ruling> =
-    rulings.iter().flat_map(|r| r.for_task(&task.id)).collect();
-  if !applicable.is_empty() {
-    out.push_str("## Rulings (decide the same way)\n");
-    for ruling in applicable {
-      let _ = writeln!(out, "- {}: {}", cli::lost(ruling.points), ruling.text);
-    }
-    out.push('\n');
-  }
-  out.push_str(
-    "## Submissions\n`[shared]` lines are cells most of the class submitted \
-     unchanged.\n\n",
-  );
-  for slug in &open.students {
-    student(&mut out, a, &common, slug, &task.id);
-  }
-  out.push_str(&RECORD.replace("<task>", &task.id));
-  out.push('\n');
-  out
-}
-
-/// Renders one student's slice of a task.
-fn student(
-  out: &mut String,
-  a: &Active,
-  common: &evidence::Common,
-  slug: &str,
-  task: &str,
-) {
-  let _ = writeln!(out, "### {slug}");
-  if let Some(entry) = a.manifest.students.get(slug)
-    && !entry.comments.is_empty()
-  {
-    let _ = writeln!(out, "Submission comment: {}", entry.comments.join(" / "));
-  }
-  let Some(evidence) = a.evidence.get(slug) else {
-    out.push_str("(no evidence)\n\n");
-    return;
-  };
-  if !evidence.unreadable.is_empty() {
-    let _ = writeln!(
-      out,
-      "Files bsg cannot read (ask the user if they may hold the answer): {}",
-      evidence.unreadable.join(", ")
-    );
-  }
-  let Some(part) = evidence.tasks.get(task) else {
-    out.push_str("(no work found for this task)\n\n");
-    return;
-  };
-  if !part.located {
-    out.push_str("(the task's heading was not found; this is a guess)\n");
-  }
-  let text = common.render(part);
-  if text.trim().is_empty() {
-    out.push_str("(no work found for this task)\n\n");
-    return;
-  }
-  out.push_str("~~~~\n");
-  if text.len() > SLICE {
-    let mut cut = SLICE;
-    while !text.is_char_boundary(cut) {
-      cut -= 1;
-    }
-    out.push_str(&text[..cut]);
-    let _ = writeln!(
-      out,
-      "\n[… {} more characters cut; `bsg show {} {slug} --task {task}` prints \
-       the whole slice]",
-      text.len() - cut,
-      a.id
-    );
-  } else {
-    out.push_str(&text);
-  }
-  out.push_str("~~~~\n\n");
 }

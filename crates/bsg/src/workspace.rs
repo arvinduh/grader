@@ -88,10 +88,11 @@ impl Workspace {
     self.grading(assignment).join("grades.json")
   }
 
-  /// `grading/<assignment>/batches.json`.
+  /// `review/<assignment>/`: one Markdown file per student with open
+  /// tasks, the only student data agents read.
   #[must_use]
-  pub fn batches_file(&self, assignment: &str) -> path::PathBuf {
-    self.grading(assignment).join("batches.json")
+  pub fn review(&self, assignment: &str) -> path::PathBuf {
+    self.root.join("review").join(assignment)
   }
 
   /// `assignments/<assignment>/`.

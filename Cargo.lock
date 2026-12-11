@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "bsg"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bsg-brightspace",
  "bsg-notebook",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "bsg-brightspace"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "bsg-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bsg",
  "clap",
@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "bsg-notebook"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "regex-lite",
  "serde",

@@ -8,7 +8,7 @@ use std::fmt::Write;
 use std::{fs, path};
 
 use bsg::config::{course, spec, term};
-use bsg::state::{batch, grades, manifest, roster};
+use bsg::state::{grades, manifest, roster};
 use bsg::{author, evidence, ingest, record, summary, workspace};
 
 /// A course clone in a temporary folder, plus a Trash folder beside it.
@@ -334,26 +334,11 @@ fn record_then_summary() {
     spec::Spec::read(&workspace.spec_file("hw1")).expect("spec parses");
   let manifest = manifest::Manifest::read(&workspace.manifest_file("hw1"))
     .expect("manifest");
-  batch::Batches {
-    open: vec![
-      batch::Batch {
-        task: "T1".to_owned(),
-        students: vec!["roe_max".to_owned()],
-      },
-      batch::Batch {
-        task: "T2".to_owned(),
-        students: vec!["doe_jane".to_owned(), "roe_max".to_owned()],
-      },
-    ],
-  }
-  .write(&workspace.batches_file("hw1"))
-  .expect("batches written");
-
   // One bad line rejects the whole input.
   let bad = concat!(
-    r#"{"student":"roe_max","task":"T1","marks":[{"points":-2,"text":"x"}]}"#,
+    r#"{"assignment":"hw1","student":"roe_max","task":"T1","marks":[{"points":-2,"text":"x"}]}"#,
     "\n",
-    r#"{"student":"doe_jane","task":"T2","marks":[{"points":3,"text":"x"}]}"#,
+    r#"{"assignment":"hw1","student":"doe_jane","task":"T2","marks":[{"points":3,"text":"x"}]}"#,
   );
   assert!(
     matches!(
@@ -362,7 +347,7 @@ fn record_then_summary() {
     ),
     "a positive mark is invalid"
   );
-  let ruling_with_name = r#"{"student":"roe_max","task":"T2","marks":[],"by":"user","ruling":"Max did fine"}"#;
+  let ruling_with_name = r#"{"assignment":"hw1","student":"roe_max","task":"T2","marks":[],"by":"user","ruling":"Max did fine"}"#;
   assert!(
     record::record(workspace, &course, ruling_with_name).is_err(),
     "a ruling naming a student is rejected"
@@ -376,11 +361,11 @@ fn record_then_summary() {
   );
 
   let good = concat!(
-    r#"{"student":"roe_max","task":"T1","marks":[{"points":-2,"item":"T1.1","text":"No greeting"}]}"#,
+    r#"{"assignment":"hw1","student":"roe_max","task":"T1","marks":[{"points":-2,"item":"T1.1","text":"No greeting"}]}"#,
     "\n",
-    r#"{"student":"doe_jane","task":"T2","marks":[]}"#,
+    r#"{"assignment":"hw1","student":"doe_jane","task":"T2","marks":[]}"#,
     "\n",
-    r#"{"student":"roe_max","task":"T2","ask":"Is y = 2 enough?"}"#,
+    r#"{"assignment":"hw1","student":"roe_max","task":"T2","ask":"Is y = 2 enough?"}"#,
   );
   let outcome =
     record::record(workspace, &course, good).expect("valid input saves");
@@ -389,7 +374,7 @@ fn record_then_summary() {
     (2, 1),
     "two decided, one asked"
   );
-  let answer = r#"{"student":"roe_max","task":"T2","marks":[],"by":"user","ruling":"Any assignment counts."}"#;
+  let answer = r#"{"assignment":"hw1","student":"roe_max","task":"T2","marks":[],"by":"user","ruling":"Any assignment counts."}"#;
   record::record(workspace, &course, answer).expect("the user's answer saves");
   let rulings = fs::read_to_string(workspace.rulings_file(Some("hw1")))
     .expect("rulings written");
@@ -473,4 +458,29 @@ fn toml_spec(text: &str) -> spec::Spec {
   let path = dir.path().join("spec.toml");
   fs::write(&path, text).expect("spec written");
   spec::Spec::read(&path).expect("spec parses")
+}
+
+#[test]
+fn record_keeps_settled_tasks() {
+  let fixture = fixture();
+  let workspace = &fixture.workspace;
+  first_download(&fixture, &mut roster::Roster::default());
+  judge_all(workspace);
+  let course = course::Course::read(&workspace.course_file()).expect("course");
+  let no_assignment = r#"{"student":"roe_max","task":"T1","marks":[]}"#;
+  assert!(
+    record::record(workspace, &course, no_assignment).is_err(),
+    "every line names its assignment"
+  );
+  let overrule = r#"{"assignment":"hw1","student":"doe_jane","task":"T1","marks":[{"points":-1,"text":"x"}]}"#;
+  assert!(
+    record::record(workspace, &course, overrule).is_err(),
+    "an agent never overrides a check"
+  );
+  let warning = r#"{"assignment":"hw1","student":"doe_jane","task":"T1","marks":[{"points":0,"text":"Name variables clearly"}]}"#;
+  let outcome =
+    record::record(workspace, &course, warning).expect("warnings may land");
+  assert_eq!(outcome.warned, 1, "a warning on a settled task");
+  let user = r#"{"assignment":"hw1","student":"doe_jane","task":"T1","marks":[{"points":-1,"text":"x"}],"by":"user"}"#;
+  record::record(workspace, &course, user).expect("the user may overrule");
 }

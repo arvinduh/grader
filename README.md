@@ -19,9 +19,9 @@ release; deleting it removes bsg.
    `course.toml` and `assignments/<id>/{source/,spec.toml}`.
 2. Drop Brightspace downloads into its `inbox/`: bulk zips, the folders Safari
    unzips them into, or files saved one at a time.
-3. Tell your agent (Claude Code, Antigravity) to grade. It runs `bsg` in a loop,
-   asks you about the cases it cannot settle, and posts one table per
-   assignment:
+3. Tell your agent (Claude Code, Antigravity) to grade. It runs `bsg`, hands
+   groups of students to subagents, asks you about the cases they cannot
+   settle, and posts one table per assignment:
 
 ```markdown
 | Student (Last, First) | Grade | Notes                                                               |
@@ -30,8 +30,8 @@ release; deleting it removes bsg.
 ```
 
 `bsg --help` lists the commands the agent uses. Semester files (`term.toml`,
-`inbox/`, `submissions/`, `grading/`) are git-ignored; delete the clone when the
-semester ends.
+`inbox/`, `submissions/`, `review/`, `grading/`) are git-ignored; delete the
+clone when the semester ends.
 
 ## Develop
 

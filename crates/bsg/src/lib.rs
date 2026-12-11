@@ -11,7 +11,7 @@
 //! - [`config`] reads the TOML files people edit: the course, each assignment's
 //!   spec and rulings, and the semester's `term.toml`.
 //! - [`state`] holds the JSON files bsg owns under `grading/`: the roster,
-//!   manifests, grades and open batches.
+//!   manifests and grades.
 //!
 //! The operations below compose them, in the order a semester uses them:
 //!

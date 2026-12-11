@@ -4,7 +4,6 @@
 //! root change them. People never edit these by hand, and they are never
 //! committed: they name students.
 
-pub mod batch;
 pub mod grades;
 pub mod manifest;
 pub mod roster;
