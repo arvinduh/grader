@@ -15,11 +15,13 @@ use bsg::{evidence, ingest, workspace};
 
 use crate::cli;
 
-/// Characters of student work in one batch, about 10k tokens.
-const BUDGET: usize = 40_000;
+/// Characters of student work in one batch, about 5k tokens; with the
+/// task's criteria the whole output stays under the ~30k characters agent
+/// harnesses show from one command.
+const BUDGET: usize = 20_000;
 
 /// Characters of one student's slice before the rest is cut.
-const SLICE: usize = 12_000;
+const SLICE: usize = 24_000;
 
 /// How to answer a batch, printed after it.
 const RECORD: &str = r#"## Record
@@ -368,7 +370,7 @@ fn batch(
     rulings::Rulings::read(&workspace.rulings_file(Some(&a.id)))?,
     rulings::Rulings::read(&workspace.rulings_file(None))?,
   ];
-  Ok(Some(render(a, open, &rulings)))
+  Ok(Some(render(a, open, &rulings, members)))
 }
 
 /// Picks the first task with undecided students and fills a batch with them,
@@ -420,6 +422,7 @@ fn render(
   a: &Active,
   open: &batch::Batch,
   rulings: &[rulings::Rulings],
+  members: &impl Fn(&str) -> bool,
 ) -> String {
   let Some(task) = a.spec.task(&open.task) else {
     return format!(
@@ -437,14 +440,14 @@ fn render(
     .manifest
     .students
     .keys()
-    .filter(|s| a.grades.decision(s, &task.id).is_none())
+    .filter(|s| members(s) && a.grades.decision(s, &task.id).is_none())
     .count();
 
   let mut out = String::new();
   let _ = writeln!(
     out,
     "# Grade {} {}: {} ({} points)\n{} students in this batch, {left} \
-     undecided for this task in all.\n",
+     undecided for this task in all (your group only, with -g).\n",
     a.id,
     task.id,
     task.title,
@@ -524,7 +527,13 @@ fn student(
       cut -= 1;
     }
     out.push_str(&text[..cut]);
-    let _ = writeln!(out, "\n[… {} more characters cut]", text.len() - cut);
+    let _ = writeln!(
+      out,
+      "\n[… {} more characters cut; `bsg show {} {slug} --task {task}` prints \
+       the whole slice]",
+      text.len() - cut,
+      a.id
+    );
   } else {
     out.push_str(&text);
   }

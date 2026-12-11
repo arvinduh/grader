@@ -20,9 +20,10 @@ pub struct Slice {
 
 /// Locates each anchor and returns one slice per anchor, in anchor order.
 ///
-/// An anchor matches a markdown cell whose whitespace-collapsed source
-/// contains it, ignoring case; `|` separates alternatives, any of which
-/// matches. Anchors are searched in order from the cell
+/// An anchor matches a markdown cell whose first non-empty line (its
+/// heading) contains it, whitespace collapsed and ignoring case, so prose
+/// that merely mentions a part never anchors it; `|` separates alternatives,
+/// any of which matches. Anchors are searched in order from the cell
 /// after the previous located anchor, then anywhere in the notebook among
 /// cells no other anchor holds. A located anchor owns the cells from its own
 /// up to the next located anchor by position. An unlocated anchor gets the
@@ -83,8 +84,10 @@ fn locate(cells: &[Cell], anchors: &[&str]) -> Vec<Option<usize>> {
   let prose: Vec<Option<String>> = cells
     .iter()
     .map(|cell| {
-      matches!(cell.kind, Kind::Markdown)
-        .then(|| crate::normalize(&cell.source).to_lowercase())
+      matches!(cell.kind, Kind::Markdown).then(|| {
+        let heading = cell.source.lines().find(|l| !l.trim().is_empty());
+        crate::normalize(heading.unwrap_or_default()).to_lowercase()
+      })
     })
     .collect();
   let mut used = vec![false; cells.len()];
@@ -151,7 +154,7 @@ mod tests {
   fn anchors_own_cells_up_to_the_next() {
     let cells = [
       (true, "# Homework 10"),
-      (true, "## Part 1:  NAMED entity\nrecognition"),
+      (true, "## Part 1:  NAMED   entity recognition\nSome prose."),
       (false, "ents = nlp(text)"),
       (true, "## Part 2: Retrieval"),
       (false, "tfidf.fit(docs)"),
@@ -273,6 +276,25 @@ mod tests {
       ranges(&cells, &anchors),
       [(0..2, true), (2..4, true)],
       "the second alternative locates the first task"
+    );
+  }
+
+  #[test]
+  fn prose_mentioning_a_part_never_anchors_it() {
+    let cells = [
+      (true, "# Part 3: Prompt Engineering"),
+      (
+        true,
+        "## Instructions\nMerge your Part 1 notebook into this one.",
+      ),
+      (false, "chat(prompt)"),
+      (true, "## Part 1: NER"),
+      (false, "nlp(text)"),
+    ];
+    assert_eq!(
+      ranges(&cells, &["Part 1", "Part 3"]),
+      [(3..5, true), (0..3, true)],
+      "out-of-order parts still slice by their headings"
     );
   }
 }

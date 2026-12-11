@@ -52,6 +52,17 @@ pub struct Cell {
   pub output: String,
 }
 
+impl Evidence {
+  /// Reads cached evidence, or none when it was never built.
+  ///
+  /// # Errors
+  ///
+  /// Fails when the file exists but cannot be read or parsed.
+  pub fn read(path: &path::Path) -> io::Result<Self> {
+    store::read_json(path)
+  }
+}
+
 impl Part {
   /// The slice's code, one cell per paragraph, for checks.
   #[must_use]
@@ -166,10 +177,13 @@ pub fn render_file(path: &path::Path) -> io::Result<Option<String>> {
   Ok(Some(Common::default().render(&part)))
 }
 
-/// Identifies a spec and a set of files by size and modification time, so
-/// stale evidence is rebuilt without reading file contents.
+/// Identifies bsg's version, a spec and a set of files by size and
+/// modification time, so stale evidence is rebuilt without reading file
+/// contents.
 fn fingerprint(spec_text: &str, files: &[path::PathBuf]) -> io::Result<String> {
   let mut hasher = hash::DefaultHasher::new();
+  // A new bsg may slice or reduce differently.
+  hasher.write(env!("CARGO_PKG_VERSION").as_bytes());
   hasher.write(spec_text.as_bytes());
   for file in files {
     let meta = fs::metadata(file)?;

@@ -9,7 +9,7 @@ use std::process;
 
 use bsg::config::{spec, term};
 use bsg::state::{grades, manifest, roster};
-use bsg::summary;
+use bsg::{evidence, summary};
 
 use crate::cli;
 
@@ -23,6 +23,9 @@ pub struct Args {
   /// Open the student's files with macOS `open`.
   #[arg(long, requires = "student")]
   open: bool,
+  /// Print the student's whole slice of this task, uncut.
+  #[arg(long, requires = "student")]
+  task: Option<String>,
 }
 
 impl Args {
@@ -51,6 +54,9 @@ impl Args {
     let manifest = manifest::Manifest::read(&workspace.manifest_file(&id))?;
     let grades = grades::Grades::read(&workspace.grades_file(&id))?;
     if let Some(slug) = self.student {
+      if let Some(task) = self.task {
+        return slice(course, &id, &slug, &task);
+      }
       return student(course, &id, &spec, &manifest, &grades, &slug, self.open);
     }
     let charges = summary::charges(workspace, &course.course, &term, &id)?;
@@ -146,6 +152,28 @@ fn table(rows: &[summary::Row<'_>], members: &impl Fn(&str) -> bool) -> String {
 /// Escapes text for one Markdown table cell.
 fn cell(text: &str) -> String {
   text.replace('|', "\\|").replace(['\n', '\r'], " ")
+}
+
+/// Prints a student's whole slice of one task, as batches show it.
+fn slice(
+  course: &cli::Course,
+  id: &str,
+  slug: &str,
+  task: &str,
+) -> Result<String, cli::Error> {
+  let path = course
+    .workspace
+    .evidence_dir(id)
+    .join(format!("{slug}.json"));
+  let found = evidence::Evidence::read(&path)?;
+  let part = found
+    .tasks
+    .get(task)
+    .ok_or_else(|| cli::Error::UnknownStudent(format!("{slug} ({task})")))?;
+  Ok(format!(
+    "~~~~\n{}~~~~",
+    evidence::Common::default().render(part)
+  ))
 }
 
 /// Shows one student's files and decisions, and opens the files if asked.
