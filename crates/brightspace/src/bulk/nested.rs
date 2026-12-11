@@ -7,7 +7,7 @@ use std::io;
 
 use zip;
 
-use crate::entry;
+use crate::bulk::entry;
 
 /// Lists the files inside the student zip at `location`, named as files of
 /// the attempt.

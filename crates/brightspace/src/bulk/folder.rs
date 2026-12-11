@@ -6,7 +6,9 @@
 
 use std::{fs, io, path};
 
-use crate::{attempt, entry, nested};
+use crate::bulk::attempt;
+use crate::bulk::entry;
+use crate::bulk::nested;
 
 /// Lists the bulk folder at `root`, or returns `None` when it has no
 /// `index.html`.

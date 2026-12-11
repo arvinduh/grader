@@ -5,7 +5,7 @@
 
 use chrono;
 
-use crate::time;
+use crate::bulk::time;
 
 /// The raw contents of a bulk download.
 pub struct Listing {

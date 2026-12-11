@@ -8,9 +8,7 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
 mod boilerplate;
-mod nbformat;
-mod output;
-mod secret;
+mod parse;
 mod slicing;
 
 pub use boilerplate::Boilerplate;
@@ -35,7 +33,7 @@ impl Notebook {
   /// Fails when `bytes` is not JSON or lacks the nbformat 4 `cells` layout.
   pub fn parse(bytes: &[u8]) -> Result<Notebook, serde_json::Error> {
     Ok(Notebook {
-      cells: nbformat::cells(bytes)?,
+      cells: parse::nbformat::cells(bytes)?,
     })
   }
 
@@ -55,6 +53,12 @@ impl Notebook {
   #[must_use]
   pub fn cells(&self) -> &[Cell] {
     &self.cells
+  }
+
+  /// Takes the cells, so several files can be sliced as one notebook.
+  #[must_use]
+  pub fn into_cells(self) -> Vec<Cell> {
+    self.cells
   }
 
   /// Builds a notebook holding one cell of `kind` with no output.
@@ -93,8 +97,8 @@ impl Cell {
   /// Builds a cell, masking secrets in its source and output.
   fn new(kind: Kind, source: String, output: String) -> Cell {
     let mut secrets = Vec::new();
-    let source = secret::mask(source, &mut secrets);
-    let output = secret::mask(output, &mut secrets);
+    let source = parse::secret::mask(source, &mut secrets);
+    let output = parse::secret::mask(output, &mut secrets);
     Cell {
       kind,
       source,

@@ -9,7 +9,9 @@
 pub mod batch;
 pub mod course;
 pub mod duration;
+pub mod evidence;
 pub mod grades;
+pub mod ingest;
 pub mod late;
 pub mod manifest;
 pub mod record;
@@ -17,6 +19,7 @@ pub mod roster;
 pub mod rulings;
 pub mod spec;
 pub mod store;
+pub mod summary;
 pub mod term;
 pub mod time;
 pub mod workspace;

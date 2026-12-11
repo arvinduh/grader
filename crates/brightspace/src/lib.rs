@@ -7,17 +7,10 @@
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
-mod archive;
-mod attempt;
-mod entry;
-mod folder;
-mod index;
-mod nested;
+mod bulk;
 mod single;
-mod student;
-mod time;
 
-use std::{ffi, fs, io, path};
+use std::{fs, io, path};
 
 use chrono;
 use plist;
@@ -156,23 +149,16 @@ pub fn read(path: &path::Path) -> Result<Download, Error> {
     path: path.to_owned(),
     source,
   })?;
-  if metadata.is_dir() {
-    let assignment = path.file_name().and_then(assignment);
-    return match assignment {
-      Some(assignment) => Ok(
-        folder::list(path)?
-          .map_or(Download::Unknown, |listing| bulk(assignment, listing)),
-      ),
-      None => Ok(Download::Unknown),
-    };
+  let bulk = if metadata.is_dir() {
+    bulk::from_folder(path)?
+  } else {
+    bulk::from_zip(path)?
+  };
+  match bulk {
+    Some(bulk) => Ok(Download::Bulk(bulk)),
+    None if metadata.is_dir() => Ok(Download::Unknown),
+    None => single::read(path),
   }
-  if entry::is_zip(path)
-    && let Some(assignment) = path.file_stem().and_then(assignment)
-    && let Some(listing) = archive::list(path)?
-  {
-    return Ok(bulk(assignment, listing));
-  }
-  single::read(path)
 }
 
 /// Reads the bytes of the file at `location`.
@@ -210,22 +196,6 @@ fn read_entry<R: io::Read + io::Seek>(
   let mut bytes = Vec::new();
   io::Read::read_to_end(&mut entry, &mut bytes)?;
   Ok(bytes)
-}
-
-/// Returns the assignment part of a bulk download's name: the text before
-/// ` Download `, when there is any.
-fn assignment(name: &ffi::OsStr) -> Option<String> {
-  let (assignment, _) = name.to_str()?.rsplit_once(" Download ")?;
-  let assignment = assignment.trim();
-  (!assignment.is_empty()).then(|| assignment.to_owned())
-}
-
-/// Builds the bulk download of `assignment` from its listing.
-fn bulk(assignment: String, listing: attempt::Listing) -> Download {
-  Download::Bulk(Bulk {
-    assignment,
-    students: student::collect(listing),
-  })
 }
 
 #[cfg(test)]

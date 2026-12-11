@@ -13,7 +13,7 @@ use std::{collections, sync};
 use chrono;
 use scraper;
 
-use crate::time;
+use crate::bulk::time;
 
 /// Selects table rows.
 static TR: sync::LazyLock<scraper::Selector> =

@@ -9,7 +9,7 @@ use std::{borrow, fmt};
 
 use serde::de;
 
-use crate::output;
+use crate::parse::output;
 
 /// Parses notebook JSON into cells with reduced outputs and masked secrets.
 pub fn cells(bytes: &[u8]) -> Result<Vec<crate::Cell>, serde_json::Error> {
@@ -108,12 +108,13 @@ struct Data {
 }
 
 impl Data {
-  /// Returns plain text if present, else a placeholder for an image or HTML.
+  /// Returns `[image]` for figures (whose plain text is only a repr such as
+  /// `<Figure size 640x480>`), else plain text, else `[html]`.
   fn text(&self) -> Option<&str> {
-    if let Some(plain) = &self.plain {
-      Some(&plain.0)
-    } else if self.image {
+    if self.image {
       Some("[image]")
+    } else if let Some(plain) = &self.plain {
+      Some(&plain.0)
     } else if self.html {
       Some("[html]")
     } else {
