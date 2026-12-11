@@ -8,6 +8,7 @@ edition = "2024"
 repository = "https://github.com/arvinduh/grader"
 
 [workspace.dependencies]
+bsg = { path = "crates/bsg" }
 brightspace = { package = "bsg-brightspace", path = "crates/brightspace" }
 notebook = { package = "bsg-notebook", path = "crates/notebook" }
 base64 = "0.22"
@@ -53,7 +54,7 @@ allow_attributes_without_reason = "deny"
 redundant_clone = "warn"
 
 [package]
-name = "grader"
+name = "bsg-cli"
 description = "Brightspace grading for coding agents"
 version.workspace = true
 edition.workspace = true
@@ -64,20 +65,12 @@ name = "bsg"
 path = "src/main.rs"
 
 [dependencies]
-brightspace.workspace = true
-notebook.workspace = true
-chrono.workspace = true
+bsg.workspace = true
 clap.workspace = true
-regex-lite.workspace = true
 schemars.workspace = true
 self_update.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-toml.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

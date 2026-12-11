@@ -133,8 +133,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsg"
+version = "0.2.0"
+dependencies = [
+ "bsg-brightspace",
+ "bsg-notebook",
+ "chrono",
+ "regex-lite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "bsg-brightspace"
 version = "0.2.0"
+
+[[package]]
+name = "bsg-cli"
+version = "0.2.0"
+dependencies = [
+ "bsg",
+ "clap",
+ "schemars",
+ "self_update",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "bsg-notebook"
@@ -613,24 +641,6 @@ dependencies = [
  "r-efi",
  "rand_core",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "grader"
-version = "0.2.0"
-dependencies = [
- "bsg-brightspace",
- "bsg-notebook",
- "chrono",
- "clap",
- "regex-lite",
- "schemars",
- "self_update",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "toml",
 ]
 
 [[package]]
