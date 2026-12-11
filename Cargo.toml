@@ -99,3 +99,7 @@ source-tarball = false
 unix-archive = ".tar.gz"
 # Release runs only on tags; CI checks pull requests.
 pr-run-mode = "skip"
+
+# dist's default macOS 14 runner no longer gets assigned; CI's image does.
+[workspace.metadata.dist.github-custom-runners]
+aarch64-apple-darwin = "macos-latest"
