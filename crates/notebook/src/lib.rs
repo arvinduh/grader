@@ -1,243 +1,124 @@
-//! Jupyter notebook parsing, sanitization, and boilerplate stripping.
+//! Reduces a student's notebook to the smallest text an LLM grader needs.
 //!
-//! Provides minimal serde mapping of nbformat 4 and cell-level set-intersection
-//! stripping to reduce token context for AI grading.
+//! This crate owns parsing notebooks (nbformat 4 JSON, `.py` and `.md`
+//! files), reducing outputs to short text, masking secrets, recognizing
+//! assignment boilerplate and slicing cells by task anchor. Reading files,
+//! building evidence and grading belong to the `bsg` binary.
 
-use std::collections::HashSet;
-use std::fmt::Write;
-use std::path::Path;
-use std::{fs, io};
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+mod boilerplate;
+mod parse;
+mod slicing;
 
-/// Normalized representation of cell source lines.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-#[non_exhaustive]
-pub enum CellSource {
-  /// Multi-line string represented as an array of line strings.
-  Lines(Vec<String>),
-  /// Single contiguous string block.
-  Single(String),
-}
+pub use boilerplate::Boilerplate;
+pub use slicing::{Slice, slice};
 
-impl CellSource {
-  /// Converts the source to a single concatenated string.
-  #[must_use]
-  pub fn to_string_content(&self) -> String {
-    match self {
-      Self::Lines(lines) => lines.join(""),
-      Self::Single(text) => text.clone(),
-    }
-  }
-}
-
-/// A single cell output item.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct CellOutput {
-  /// Output MIME type or category (e.g. `stream`, `execute_result`, `error`).
-  pub output_type: String,
-  /// MIME-keyed data bundle for rich display outputs.
-  #[serde(default)]
-  pub data: Option<Map<String, Value>>,
-  /// Stream text output lines or block.
-  #[serde(default)]
-  pub text: Option<CellSource>,
-  /// Error exception name if cell execution failed.
-  #[serde(default)]
-  pub ename: Option<String>,
-  /// Error exception value if cell execution failed.
-  #[serde(default)]
-  pub evalue: Option<String>,
-}
-
-/// A Jupyter notebook cell.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct Cell {
-  /// Cell type (`code`, `markdown`, or `raw`).
-  pub cell_type: String,
-  /// Source content lines or block.
-  pub source: CellSource,
-  /// Output items for code cells.
-  #[serde(default)]
-  pub outputs: Option<Vec<CellOutput>>,
-  /// Execution counter for code cells.
-  #[serde(default)]
-  pub execution_count: Option<u64>,
-}
-
-/// A Jupyter notebook (nbformat 4).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[non_exhaustive]
+/// A notebook reduced to its cells' sources and text outputs.
+#[derive(Debug)]
 pub struct Notebook {
-  /// Sequential list of notebook cells.
-  pub cells: Vec<Cell>,
-  /// Top-level notebook metadata JSON.
-  #[serde(default)]
-  pub metadata: Value,
+  /// Cells in notebook order.
+  cells: Vec<Cell>,
 }
 
 impl Notebook {
-  /// Reads and parses a notebook from disk.
+  /// Parses nbformat 4 JSON, keeping only what a grader reads.
+  ///
+  /// Sources and text outputs may be stored as one string or a list of
+  /// lines. Images, widget state, metadata and tracebacks are skipped without
+  /// being kept in memory.
   ///
   /// # Errors
   ///
-  /// Returns [`io::Error`] if reading or JSON deserialization fails.
-  pub fn read_from(path: &Path) -> io::Result<Self> {
-    let content = fs::read_to_string(path)?;
-    serde_json::from_str(&content).map_err(io::Error::other)
+  /// Fails when `bytes` is not JSON or lacks the nbformat 4 `cells` layout.
+  pub fn parse(bytes: &[u8]) -> Result<Notebook, serde_json::Error> {
+    Ok(Notebook {
+      cells: parse::nbformat::cells(bytes)?,
+    })
   }
 
-  /// Extracts normalized text of all markdown cells into a starter prompt set.
+  /// Wraps a Python file as a notebook with one code cell.
   #[must_use]
-  pub fn extract_starter_prompts(&self) -> HashSet<String> {
-    let mut set = HashSet::new();
-    for cell in &self.cells {
-      if cell.cell_type == "markdown" {
-        let text = cell.source.to_string_content();
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-          set.insert(normalize_markdown(trimmed));
-        }
-      }
-    }
-    set
+  pub fn from_code(text: &str) -> Notebook {
+    Notebook::single(Kind::Code, text)
   }
 
-  /// Sanitizes the notebook into clean Markdown ready for AI grading context.
+  /// Wraps a Markdown or plain-text file as a notebook with one markdown cell.
   #[must_use]
-  pub fn sanitize_to_markdown(
-    &self,
-    starter_prompts: Option<&HashSet<String>>,
-  ) -> String {
-    let mut out = String::new();
+  pub fn from_markdown(text: &str) -> Notebook {
+    Notebook::single(Kind::Markdown, text)
+  }
 
-    for (idx, cell) in self.cells.iter().enumerate() {
-      match cell.cell_type.as_str() {
-        "markdown" => {
-          let text = cell.source.to_string_content();
-          let trimmed = text.trim();
-          if trimmed.is_empty() {
-            continue;
-          }
+  /// Returns the cells in notebook order.
+  #[must_use]
+  pub fn cells(&self) -> &[Cell] {
+    &self.cells
+  }
 
-          if let Some(prompts) = starter_prompts {
-            let normalized = normalize_markdown(trimmed);
-            if prompts.contains(&normalized) {
-              out.push_str("<!-- [Instructions omitted] -->\n\n");
-              continue;
-            }
-          }
+  /// Takes the cells, so several files can be sliced as one notebook.
+  #[must_use]
+  pub fn into_cells(self) -> Vec<Cell> {
+    self.cells
+  }
 
-          out.push_str(trimmed);
-          out.push_str("\n\n");
-        }
-        "code" => {
-          let code = cell.source.to_string_content();
-          let trimmed_code = code.trim();
-          if trimmed_code.is_empty() {
-            continue;
-          }
-
-          let exec_str = cell
-            .execution_count
-            .map_or_else(|| " ".to_string(), |c| c.to_string());
-          let _ = write!(out, "```python\n# [Cell {idx}] In [{exec_str}]:\n");
-          out.push_str(trimmed_code);
-          out.push_str("\n```\n");
-
-          if let Some(outputs) = &cell.outputs {
-            for output in outputs {
-              if let Some(data) = &output.data {
-                if data.contains_key("image/png")
-                  || data.contains_key("image/jpeg")
-                {
-                  out.push_str("> [Plot Generated]\n\n");
-                }
-                if let Some(text_val) = data.get("text/plain") {
-                  let text_str = match text_val {
-                    Value::String(s) => s.clone(),
-                    Value::Array(arr) => arr
-                      .iter()
-                      .filter_map(Value::as_str)
-                      .collect::<Vec<_>>()
-                      .join(""),
-                    _ => String::new(),
-                  };
-                  format_output_stream(&mut out, &text_str);
-                }
-              }
-              if let Some(stream_text) = &output.text {
-                let text_str = stream_text.to_string_content();
-                format_output_stream(&mut out, &text_str);
-              }
-              if let Some(ename) = &output.ename {
-                let evalue = output.evalue.as_deref().unwrap_or("");
-                let _ = write!(out, "> [Runtime Error: {ename}: {evalue}]\n\n");
-              }
-            }
-          }
-          out.push('\n');
-        }
-        _ => {}
-      }
+  /// Builds a notebook holding one cell of `kind` with no output.
+  fn single(kind: Kind, text: &str) -> Notebook {
+    Notebook {
+      cells: vec![Cell::new(kind, text.to_owned(), String::new())],
     }
-
-    out
   }
 }
 
-/// Normalizes markdown text for set comparison by collapsing whitespace.
-fn normalize_markdown(s: &str) -> String {
-  s.split_whitespace().collect::<Vec<_>>().join(" ")
+/// What a cell holds: prose or code.
+#[derive(Debug)]
+pub enum Kind {
+  /// Prose; raw cells count as markdown.
+  Markdown,
+  /// Code, possibly with outputs.
+  Code,
 }
 
-/// Strips ANSI terminal escape codes from a string.
+/// One cell, reduced and with secrets masked.
+#[derive(Debug)]
+pub struct Cell {
+  /// Whether the cell is prose or code.
+  pub kind: Kind,
+  /// The cell's source with secrets masked.
+  pub source: String,
+  /// The cell's reduced text outputs joined by newlines, with secrets masked;
+  /// empty when there are none.
+  pub output: String,
+  /// Kinds of secrets masked in this cell, such as `"OpenAI"`, each listed
+  /// once in order of first appearance.
+  pub secrets: Vec<&'static str>,
+}
+
+impl Cell {
+  /// Builds a cell, masking secrets in its source and output.
+  fn new(kind: Kind, source: String, output: String) -> Cell {
+    let mut secrets = Vec::new();
+    let source = parse::secret::mask(source, &mut secrets);
+    let output = parse::secret::mask(output, &mut secrets);
+    Cell {
+      kind,
+      source,
+      output,
+      secrets,
+    }
+  }
+}
+
+/// Collapses whitespace runs to one space and trims.
 #[must_use]
-pub fn strip_ansi(s: &str) -> String {
-  let mut result = String::with_capacity(s.len());
-  let mut in_escape = false;
-  for c in s.chars() {
-    if c == '\x1b' {
-      in_escape = true;
-    } else if in_escape {
-      if c.is_ascii_alphabetic() {
-        in_escape = false;
-      }
-    } else {
-      result.push(c);
+pub fn normalize(text: &str) -> String {
+  let mut normalized = String::with_capacity(text.len());
+  for word in text.split_whitespace() {
+    if !normalized.is_empty() {
+      normalized.push(' ');
     }
+    normalized.push_str(word);
   }
-  result
-}
-
-/// Formats and truncates output text blocks.
-fn format_output_stream(out: &mut String, raw: &str) {
-  let cleaned = strip_ansi(raw);
-  let trimmed = cleaned.trim();
-  if trimmed.is_empty() {
-    return;
-  }
-
-  let lines: Vec<&str> = trimmed.lines().collect();
-  out.push_str("```\n");
-  if lines.len() <= 30 {
-    out.push_str(trimmed);
-  } else {
-    for line in &lines[..15] {
-      out.push_str(line);
-      out.push('\n');
-    }
-    let _ = writeln!(out, "... [truncated {} lines] ...", lines.len() - 20);
-    for line in &lines[lines.len() - 5..] {
-      out.push_str(line);
-      out.push('\n');
-    }
-  }
-  out.push_str("\n```\n\n");
+  normalized
 }
 
 #[cfg(test)]
@@ -245,52 +126,46 @@ mod tests {
   use super::*;
 
   #[test]
-  fn test_strip_ansi() {
-    let raw = "\x1b[32mHello\x1b[0m \x1b[1mWorld\x1b[0m";
+  fn normalize_collapses_and_trims() {
     assert_eq!(
-      strip_ansi(raw),
-      "Hello World",
-      "ANSI color codes should be stripped completely"
+      normalize("  # Part 1\n\n\tLoad   data \n"),
+      "# Part 1 Load data",
+      "runs of any whitespace collapse to one space"
     );
+    assert_eq!(normalize(" \n\t "), "", "blank text normalizes to empty");
   }
 
   #[test]
-  fn test_notebook_deserialization_and_sanitization() {
-    let json = r##"{
-      "cells": [
-        {
-          "cell_type": "markdown",
-          "source": ["# Problem 1\n", "Implement addition."]
-        },
-        {
-          "cell_type": "code",
-          "source": "def add(a, b):\n    return a + b",
-          "execution_count": 1,
-          "outputs": []
-        }
-      ],
-      "metadata": {}
-    }"##;
-
-    let nb: Notebook =
-      serde_json::from_str(json).expect("valid notebook JSON should parse");
-    assert_eq!(nb.cells.len(), 2);
-
-    let md = nb.sanitize_to_markdown(None);
-    assert!(
-      md.contains("# Problem 1"),
-      "markdown prompt should be present when no starter prompts are given"
+  fn from_code_masks_its_single_cell() {
+    let notebook = Notebook::from_code(
+      "key = 'sk-proj-abcdefghijklmnopqrstuvwxyz0123'\nprint(key)\n",
     );
-    assert!(
-      md.contains("def add(a, b):"),
-      "code block should be preserved"
+    let [cell] = notebook.cells() else {
+      panic!("a .py file is one cell, got {:?}", notebook.cells());
+    };
+    assert!(matches!(cell.kind, Kind::Code), "a .py file is a code cell");
+    assert_eq!(
+      cell.source, "key = '[redacted OpenAI key]'\nprint(key)\n",
+      "the key is masked in place"
     );
+    assert_eq!(cell.secrets, ["OpenAI"], "the masked kind is recorded");
+    assert!(cell.output.is_empty(), "a file has no outputs");
+  }
 
-    let starter = nb.extract_starter_prompts();
-    let sanitized_stripped = nb.sanitize_to_markdown(Some(&starter));
+  #[test]
+  fn from_markdown_is_one_markdown_cell() {
+    let notebook = Notebook::from_markdown("# Answers\nThe model overfits.");
+    let [cell] = notebook.cells() else {
+      panic!("a .md file is one cell, got {:?}", notebook.cells());
+    };
     assert!(
-      sanitized_stripped.contains("<!-- [Instructions omitted] -->"),
-      "matching starter prompt markdown must be omitted"
+      matches!(cell.kind, Kind::Markdown),
+      "a .md file is markdown"
     );
+    assert_eq!(
+      cell.source, "# Answers\nThe model overfits.",
+      "kept verbatim"
+    );
+    assert!(cell.secrets.is_empty(), "nothing to mask");
   }
 }

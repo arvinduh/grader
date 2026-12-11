@@ -1,13 +1,18 @@
 [package]
 name = "bsg-notebook"
+description = "Reduces Jupyter notebooks to the text a grader needs"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
-description = "Jupyter notebook AST, prompt stripping, and AI grading markdown preparation for bsg"
+publish = false
+
+[lib]
+name = "notebook"
 
 [dependencies]
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
+regex-lite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

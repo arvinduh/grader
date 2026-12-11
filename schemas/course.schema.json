@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Course",
+  "description": "The parsed `course.toml`.",
+  "type": "object",
+  "properties": {
+    "assignment": {
+      "description": "Every assignment, in the order they are given.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Assignment"
+      }
+    },
+    "late": {
+      "description": "How late submissions cost late passes and points.",
+      "$ref": "#/$defs/Late"
+    },
+    "name": {
+      "description": "Display name, e.g. \"TAC 459\".",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "late",
+    "assignment"
+  ],
+  "$defs": {
+    "Assignment": {
+      "description": "One assignment of the course.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Short id used for folders and commands: lowercase, zero-padded, like\n`hw03` or `exam01`.",
+          "type": "string"
+        },
+        "late": {
+          "description": "Whether late passes and penalties apply.",
+          "type": "boolean",
+          "default": true
+        },
+        "names": {
+          "description": "Brightspace names this assignment goes by, matched case-insensitively.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "names"
+      ]
+    },
+    "Duration": {
+      "description": "A whole number of minutes (m), hours (h) or days (d).",
+      "type": "string",
+      "pattern": "^[0-9]+[mhd]$"
+    },
+    "Late": {
+      "description": "The late policy every student is held to.",
+      "type": "object",
+      "properties": {
+        "grace": {
+          "description": "Lateness up to this costs nothing; it applies at the deadline only.",
+          "$ref": "#/$defs/Duration"
+        },
+        "max_penalty": {
+          "description": "Cap on the fraction lost to lateness.",
+          "type": "number",
+          "format": "double"
+        },
+        "pass": {
+          "description": "Lateness one late pass covers; a pass is spent whole.",
+          "$ref": "#/$defs/Duration"
+        },
+        "passes": {
+          "description": "Late passes each student has for the term.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "penalty": {
+          "description": "Fraction of the total lost per `pass` period no pass covers.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "grace",
+        "pass",
+        "passes",
+        "penalty",
+        "max_penalty"
+      ]
+    }
+  }
+}

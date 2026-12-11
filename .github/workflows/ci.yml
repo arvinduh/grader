@@ -12,8 +12,8 @@ concurrency:
 
 jobs:
   check:
-    name: Lint & Format
-    runs-on: ubuntu-latest
+    name: Format, lint & test
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,3 +35,6 @@ jobs:
 
       - name: Test suite
         run: cargo test --workspace
+
+      - name: Schemas are current
+        run: cargo run --quiet -- schema && test -z "$(git status --porcelain schemas)"

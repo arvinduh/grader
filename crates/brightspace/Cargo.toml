@@ -1,0 +1,22 @@
+[package]
+name = "bsg-brightspace"
+description = "Reads Brightspace downloads: bulk zips, unzipped folders and single files"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+plist.workspace = true
+scraper.workspace = true
+thiserror.workspace = true
+xattr.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
