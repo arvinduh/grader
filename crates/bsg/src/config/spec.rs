@@ -20,9 +20,18 @@ pub struct Spec {
   pub title: String,
   /// Total points; must equal the sum of task points.
   pub total: f64,
+  /// Whether 0-point warnings (such as exposed API keys) are emitted and
+  /// shown.
+  #[serde(default = "yes")]
+  pub warnings: bool,
   /// Tasks in the order they appear in the notebook.
   #[serde(rename = "task")]
   pub tasks: Vec<Task>,
+}
+
+/// The default for `Spec::warnings`.
+fn yes() -> bool {
+  true
 }
 
 /// One gradable task.

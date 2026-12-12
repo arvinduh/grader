@@ -19,6 +19,11 @@
       "description": "Total points; must equal the sum of task points.",
       "type": "number",
       "format": "double"
+    },
+    "warnings": {
+      "description": "Whether 0-point warnings (such as exposed API keys) are emitted and\nshown.",
+      "type": "boolean",
+      "default": true
     }
   },
   "additionalProperties": false,

@@ -84,8 +84,24 @@
     },
     "LocalDateTime": {
       "description": "A local date-time without offset, like 2026-12-05T23:59:00.",
-      "type": "string",
-      "format": "partial-date-time"
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "partial-date-time"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "$__toml_private_datetime": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "$__toml_private_datetime"
+          ]
+        }
+      ]
     }
   }
 }

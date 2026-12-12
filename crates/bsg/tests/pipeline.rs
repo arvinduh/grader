@@ -393,12 +393,17 @@ fn record_then_summary() {
   let grades =
     grades::Grades::read(&workspace.grades_file("hw1")).expect("grades");
   let listed = roster::Roster::read(&workspace.roster_file()).expect("roster");
-  let table = summary::rows(&listed, &spec, &manifest, &grades, &charges);
+  let table = summary::rows(&listed, &spec, &manifest, &grades, &charges, true);
   let names: Vec<&str> = table.iter().map(|r| r.person.last.as_str()).collect();
   assert_eq!(names, ["Doe", "Roe"], "Brightspace order");
   assert!(
     matches!(table[0].grade, summary::Grade::Score(s) if (s - 10.0).abs() < 1e-9),
     "Jane 10"
+  );
+  assert!(
+    matches!(table[0].notes.as_slice(), [n] if n.points == 0.0),
+    "Jane has one secret warning: {:?}",
+    table[0].notes
   );
   assert!(
     matches!(table[1].grade, summary::Grade::Score(s) if (s - 8.0).abs() < 1e-9),
@@ -416,6 +421,73 @@ fn record_then_summary() {
       Err(record::Error::Io(_))
     ),
     "corrupt grades.json is an I/O error"
+  );
+}
+
+#[test]
+fn warnings_can_be_suppressed() {
+  let fixture = fixture();
+  let workspace = &fixture.workspace;
+  first_download(&fixture, &mut roster::Roster::default());
+  let grades = judge_all(workspace);
+  let course = course::Course::read(&workspace.course_file()).expect("course");
+  let spec =
+    spec::Spec::read(&workspace.spec_file("hw1")).expect("spec parses");
+  let manifest = manifest::Manifest::read(&workspace.manifest_file("hw1"))
+    .expect("manifest");
+  let term = term::Term::read(&workspace.term_file()).expect("term");
+  let charges =
+    summary::charges(workspace, &course, &term, "hw1").expect("charges");
+  let listed = roster::Roster::read(&workspace.roster_file()).expect("roster");
+
+  let with_warnings =
+    summary::rows(&listed, &spec, &manifest, &grades, &charges, true);
+  assert!(
+    matches!(with_warnings[0].notes.as_slice(), [n] if n.points == 0.0),
+    "Jane has one secret warning: {:?}",
+    with_warnings[0].notes
+  );
+
+  let quiet =
+    summary::rows(&listed, &spec, &manifest, &grades, &charges, false);
+  assert!(
+    quiet[0].notes.is_empty(),
+    "--no-warnings omits Jane's 0-point warning: {:?}",
+    quiet[0].notes
+  );
+
+  let no_warnings_text = format!(
+    "warnings = false\n{}",
+    fs::read_to_string(workspace.spec_file("hw1")).expect("spec")
+  );
+  let no_warnings_spec = toml_spec(&no_warnings_text);
+  let mut silent_grades = grades::Grades::default();
+  let jane_files = vec![workspace.submissions("hw1").join("doe_jane.ipynb")];
+  let cache = workspace.evidence_dir("hw1").join("doe_jane.json");
+  let jane_ev = evidence::cached(
+    &cache,
+    &no_warnings_spec,
+    &no_warnings_text,
+    &evidence::Reference::load(&workspace.source("hw1")).expect("reference"),
+    &jane_files,
+  )
+  .expect("evidence");
+  evidence::judge(&no_warnings_spec, &jane_ev, &mut silent_grades, "doe_jane");
+  assert!(
+    silent_grades.students["doe_jane"].warnings.is_empty(),
+    "warnings = false suppresses secret warnings during judge"
+  );
+  let spec_quiet = summary::rows(
+    &listed,
+    &no_warnings_spec,
+    &manifest,
+    &grades,
+    &charges,
+    true,
+  );
+  assert!(
+    spec_quiet[0].notes.is_empty(),
+    "warnings = false in spec omits existing 0-point warnings in summary"
   );
 }
 

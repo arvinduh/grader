@@ -46,6 +46,9 @@ pub struct Note {
 }
 
 /// Builds one row per roster student, in Brightspace's order.
+///
+/// Includes 0-point warnings only when both `spec.warnings` and
+/// `show_warnings` are true; late-pass notes are always shown.
 #[must_use]
 pub fn rows<'a>(
   roster: &'a roster::Roster,
@@ -53,7 +56,9 @@ pub fn rows<'a>(
   manifest: &manifest::Manifest,
   grades: &grades::Grades,
   charges: &collections::BTreeMap<String, late::Charge>,
+  show_warnings: bool,
 ) -> Vec<Row<'a>> {
+  let warnings = spec.warnings && show_warnings;
   roster
     .ordered()
     .into_iter()
@@ -66,7 +71,13 @@ pub fn rows<'a>(
           notes: Vec::new(),
         };
       }
-      row(person, spec, grades.students.get(slug), charges.get(slug))
+      row(
+        person,
+        spec,
+        grades.students.get(slug),
+        charges.get(slug),
+        warnings,
+      )
     })
     .collect()
 }
@@ -77,6 +88,7 @@ fn row<'a>(
   spec: &spec::Spec,
   sheet: Option<&grades::Sheet>,
   charge: Option<&late::Charge>,
+  show_warnings: bool,
 ) -> Row<'a> {
   let mut pending = Vec::new();
   let mut deductions = Vec::new();
@@ -113,7 +125,9 @@ fn row<'a>(
     }));
   }
   let mut notes = deductions;
-  notes.append(&mut warnings);
+  if show_warnings {
+    notes.append(&mut warnings);
+  }
   let mut penalty = 0.0;
   if let Some(charge) = charge {
     if charge.passes > 0 {

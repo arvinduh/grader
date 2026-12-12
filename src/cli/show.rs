@@ -26,6 +26,9 @@ pub struct Args {
   /// Only this TA group's students (a name from term.toml [groups]).
   #[arg(short, long)]
   group: Option<String>,
+  /// Omit 0-point warnings from the output.
+  #[arg(long)]
+  no_warnings: bool,
 }
 
 impl Args {
@@ -49,11 +52,28 @@ impl Args {
     let spec = spec::Spec::read(&workspace.spec_file(&id))?;
     let manifest = manifest::Manifest::read(&workspace.manifest_file(&id))?;
     let grades = grades::Grades::read(&workspace.grades_file(&id))?;
+    let show_warnings = spec.warnings && !self.no_warnings;
     if let Some(slug) = self.student {
-      return student(course, &id, &spec, &manifest, &grades, &slug, self.open);
+      return student(
+        course,
+        &id,
+        &spec,
+        &manifest,
+        &grades,
+        &slug,
+        self.open,
+        show_warnings,
+      );
     }
     let charges = summary::charges(workspace, &course.course, &term, &id)?;
-    let rows = summary::rows(&roster, &spec, &manifest, &grades, &charges);
+    let rows = summary::rows(
+      &roster,
+      &spec,
+      &manifest,
+      &grades,
+      &charges,
+      show_warnings,
+    );
     Ok(table(&rows, &members))
   }
 }
@@ -151,6 +171,10 @@ fn cell(text: &str) -> String {
 }
 
 /// Shows one student's files and decisions, and opens the files if asked.
+#[expect(
+  clippy::too_many_arguments,
+  reason = "cli helper renders preloaded assignment state without wrapping it"
+)]
 fn student(
   course: &cli::Course,
   id: &str,
@@ -159,6 +183,7 @@ fn student(
   grades: &grades::Grades,
   slug: &str,
   open: bool,
+  show_warnings: bool,
 ) -> Result<String, cli::Error> {
   let entry = manifest
     .students
@@ -186,24 +211,28 @@ fn student(
       Some(grades::Decision::Asked { question }) => {
         format!("asked: {question}")
       }
-      Some(grades::Decision::Decided { by, marks }) if marks.is_empty() => {
-        format!("full credit ({by:?})")
-      }
       Some(grades::Decision::Decided { by, marks }) => {
-        let marks: Vec<String> = marks
+        let shown: Vec<String> = marks
           .iter()
+          .filter(|m| show_warnings || m.points < 0.0)
           .map(|m| {
             line(m.points, m.item.as_deref().unwrap_or(&task.id), &m.text)
           })
           .collect();
-        format!("{} ({by:?})", marks.join("; "))
+        if shown.is_empty() {
+          format!("full credit ({by:?})")
+        } else {
+          format!("{} ({by:?})", shown.join("; "))
+        }
       }
     };
     let _ = writeln!(out, "- {}: {decision}", task.id);
   }
-  for warning in grades.students.get(slug).map_or(&[][..], |s| &s.warnings) {
-    let label = warning.item.as_deref().unwrap_or(&warning.task);
-    let _ = writeln!(out, "- warning: {}", line(0.0, label, &warning.text));
+  if show_warnings {
+    for warning in grades.students.get(slug).map_or(&[][..], |s| &s.warnings) {
+      let label = warning.item.as_deref().unwrap_or(&warning.task);
+      let _ = writeln!(out, "- warning: {}", line(0.0, label, &warning.text));
+    }
   }
   Ok(out)
 }

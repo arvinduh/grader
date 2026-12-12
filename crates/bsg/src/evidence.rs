@@ -248,7 +248,7 @@ pub fn cached(
 }
 
 /// Gives full credit where every check passes, and warns once per kind of
-/// exposed key, on the first task showing it.
+/// exposed key (when `spec.warnings` is true), on the first task showing it.
 ///
 /// Only undecided, located tasks are judged, so a check never overrides the
 /// agent or the TA and never guesses from a slice it could not find.
@@ -263,22 +263,24 @@ pub fn judge(
     let Some(part) = evidence.tasks.get(&task.id) else {
       continue;
     };
-    for kind in &part.secrets {
-      if warned.contains(&kind.as_str()) {
-        continue;
+    if spec.warnings {
+      for kind in &part.secrets {
+        if warned.contains(&kind.as_str()) {
+          continue;
+        }
+        warned.push(kind);
+        grades.warn(
+          student,
+          grades::Warning {
+            task: task.id.clone(),
+            item: None,
+            text: format!(
+              "Please do not expose your API key ({kind}); revoke it and load \
+               keys from an environment variable"
+            ),
+          },
+        );
       }
-      warned.push(kind);
-      grades.warn(
-        student,
-        grades::Warning {
-          task: task.id.clone(),
-          item: None,
-          text: format!(
-            "Please do not expose your API key ({kind}); revoke it and load \
-             keys from an environment variable"
-          ),
-        },
-      );
     }
     let undecided = grades.decision(student, &task.id).is_none();
     if undecided && part.located && task.passes(&part.code(), &part.output()) {

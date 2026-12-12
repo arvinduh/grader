@@ -14,11 +14,11 @@ change it in the same commit as the code it describes.
 
 ## Places
 
-| Place                 | Holds                                             | Lifetime                       |
-| --------------------- | ------------------------------------------------- | ------------------------------ |
-| `~/.local/bin/bsg`    | the binary                                        | `rm` to uninstall              |
+| Place                             | Holds                                             | Lifetime                       |
+| --------------------------------- | ------------------------------------------------- | ------------------------------ |
+| `~/.local/bin/bsg`                | the binary                                        | `rm` to uninstall              |
 | course repo (`bsg-<course>`, git) | `course.toml`, specs, sources, rulings            | forever                        |
-| clone's ignored files | `term.toml`, `inbox/`, `submissions/`, `grading/` | one semester; delete the clone |
+| clone's ignored files             | `term.toml`, `inbox/`, `submissions/`, `grading/` | one semester; delete the clone |
 
 bsg finds the course by walking up from the current folder to the first one
 holding `course.toml`. There is no global config and no cache outside the clone.
@@ -68,6 +68,7 @@ Durations are `<integer><m|h|d>`.
 ```toml
 title = "Assignment 10"
 total = 100            # must equal the sum of task points
+# warnings = false     # optional; default true; false omits 0-point warnings
 
 [[task]]
 id = "T1.1"            # the label used in notes; any scheme the assignment uses (T1.1, P1.3, Q4)
@@ -92,8 +93,8 @@ output = 'Accuracy'                      # regex over the task's outputs
   collapsed, as a substring; `|` separates alternatives
   (`"Named Entity Recognition | Part 1"`), since students relabel headings.
   Tasks are located in order; see Slicing.
-- One task per heading the notebooks share. Rubric items stay in `criteria`,
-  and a mark's `item` labels its note (`-5: (T1.2) …`).
+- One task per heading the notebooks share. Rubric items stay in `criteria`, and
+  a mark's `item` labels its note (`-5: (T1.2) …`).
 - Checks only ever award full credit. A task with no checks always goes to the
   agent.
 - `bsg spec <id> --check` fails unless: points sum to `total`, task ids are
@@ -167,8 +168,8 @@ Each entry in `inbox/` is one of:
   (`name 2`) when the name is taken.
 - One file lands at `submissions/<id>/<slug>.<ext>`; several land under
   `submissions/<id>/<slug>/` with their relative paths. A newer download
-  replaces a student's older files: the old file, or the whole `<slug>/`
-  folder, goes to Trash.
+  replaces a student's older files: the old file, or the whole `<slug>/` folder,
+  goes to Trash.
 - A single file from a student no bulk download has introduced yet is tried
   again once the rest of `inbox/` is filed, so drop order does not matter.
 - Anything bsg cannot place stays in `inbox/`; `bsg` reports why.
@@ -220,22 +221,22 @@ workspace, ingest, build evidence, run checks, write review files) and then
 prints, in this order:
 
 1. One line per download filed, per assignment.
-2. Questions for the user: unplaced inbox entries grouped by reason, missing
-   due dates.
+2. Questions for the user: unplaced inbox entries grouped by reason, missing due
+   dates.
 3. Open escalations (`ask`), one line each, until the user answers.
 4. The first that applies:
    - the students left to grade, as groups of review files of up to ~120k
-     characters (~30k tokens) each, with the prompt for the subagent that
-     grades a group. The main agent runs 4 subagents at a time and reruns `bsg`
-     when all have finished;
+     characters (~30k tokens) each, with the prompt for the subagent that grades
+     a group. The main agent runs 4 subagents at a time and reruns `bsg` when
+     all have finished;
    - a spec to write, for an assignment with submissions but no valid spec;
    - "run `bsg show <id>` and post its table" when everything is decided;
    - "ask the user to drop Brightspace downloads into inbox/".
 
 ### Review files
 
-`review/<id>/<slug>.md` holds one student's open tasks, those no check, agent
-or user has decided: each task's criteria, solution excerpt and rulings, the
+`review/<id>/<slug>.md` holds one student's open tasks, those no check, agent or
+user has decided: each task's criteria, solution excerpt and rulings, the
 student's reduced slice, then one prefilled record line per task. Every `bsg`
 run rewrites changed files and removes those of students with nothing open, so
 the folder is the work queue. A subagent reads its group's files once and
@@ -259,8 +260,7 @@ input or nothing:
 
 - `marks: []` is full credit. `points` is ≤ 0 in steps of 0.5; `0` is a warning.
   `item` (optional) labels the note, warnings included, with a rubric item
-  instead of the task.
-  A task's deductions never exceed its points.
+  instead of the task. A task's deductions never exceed its points.
 - `by` is `agent` (default) or `user`. An agent line may decide or ask about a
   task nobody has decided yet; on a decided or escalated task it may only add
   warnings. A `user` line may decide anything.
@@ -272,7 +272,7 @@ input or nothing:
   with that reason. An unreadable `grading/` file is not a line problem: the
   record aborts with the I/O error, so corrupt state is never overwritten.
 
-### `bsg show [<id>] [<student>] [--open]`
+### `bsg show [<id>] [<student>] [--open] [--no-warnings]`
 
 Without an id: one line per assignment with counts. With an id: the final table,
 in Brightspace order (last name, then first name), every roster student
@@ -286,9 +286,9 @@ included:
 
 Notes: deductions in task order, then warnings, then late lines. Lines are
 joined with `<br>`; `|` is escaped. Undecided students show `—` and the pending
-tasks; students without a submission show `0` and `No submission`. With a
-student: their decisions and the path of their files; `--open` opens the files
-with macOS `open`.
+tasks; students without a submission show `0` and `No submission`.
+`--no-warnings` omits `0`-point warnings. With a student: their decisions and
+the path of their files; `--open` opens the files with macOS `open`.
 
 ### Late passes
 
@@ -310,12 +310,12 @@ cells shared by most submissions. With `--check`: the validation above.
 
 ## Crates
 
-| Path                 | Package               | Owns                                                                            |
-| -------------------- | --------------------- | ------------------------------------------------------------------------------- |
-| `src/`               | `bsg-cli` (bin `bsg`) | Commands: arguments, the text agents and humans read, exit codes                |
+| Path                 | Package               | Owns                                                                                                      |
+| -------------------- | --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `src/`               | `bsg-cli` (bin `bsg`) | Commands: arguments, the text agents and humans read, exit codes                                          |
 | `crates/bsg`         | `bsg`                 | `config/` (TOML people edit), `state/` (JSON bsg owns), ingest, evidence, record, summary, spec authoring |
-| `crates/brightspace` | `bsg-brightspace`     | Reading downloads: zips, folders, single files, `index.html`; no writes         |
-| `crates/notebook`    | `bsg-notebook`        | Parsing notebooks, reducing outputs, slicing, masking secrets                   |
+| `crates/brightspace` | `bsg-brightspace`     | Reading downloads: zips, folders, single files, `index.html`; no writes                                   |
+| `crates/notebook`    | `bsg-notebook`        | Parsing notebooks, reducing outputs, slicing, masking secrets                                             |
 
 Schemas for `course.toml`, `spec.toml` and `term.toml` are generated by
 `bsg schema` into `schemas/`; CI fails when they are stale.

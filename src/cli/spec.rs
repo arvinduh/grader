@@ -19,6 +19,7 @@ const FORMAT: &str = r#"## Format
 #:schema https://raw.githubusercontent.com/arvinduh/grader/main/schemas/spec.schema.json
 title = "Homework 10: LLM applications"
 total = 100                 # task points must add up to this
+# warnings = false          # optional; default true; false omits 0-point warnings
 
 [[task]]
 id = "T1"                   # the label notes use: -5: (T1.2) …
